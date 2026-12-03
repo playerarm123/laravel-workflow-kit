@@ -78,7 +78,7 @@ final class StructureTableDesign
     {
         $errors = [];
         $name = is_string($table['name'] ?? null) ? $table['name'] : '';
-        $aggregate = $entity === null ? null : $this->holderOf($manifest, $entity);
+        $aggregate = $entity === null ? null : StructureFiles::holderOf($manifest, $entity);
         $designed = $this->files->designedTables();
         $tables = $this->reader->tables();
         $schema = $tables->schema();
@@ -95,7 +95,7 @@ final class StructureTableDesign
 
         if ($entity !== null && ! is_string($model)) {
             $errors['model'][] = "{$entity}'s table names the model its repository reads through.";
-        } elseif ($model !== null && (! is_string($model) || preg_match('/^[A-Z][A-Za-z0-9]*$/', $model) !== 1)) {
+        } elseif ($model !== null && (! is_string($model) || preg_match(StructureFiles::STUDLY, $model) !== 1)) {
             $errors['model'][] = 'A model is a StudlyCase class of app/Models.';
         }
 
@@ -150,7 +150,7 @@ final class StructureTableDesign
         }
 
         if ($previous !== null && isset($schema[$previous])) {
-            $errors = $this->merge($errors, $this->lockErrors($context, $manifest, $entity, $previous, $table, $schema[$previous]));
+            $errors = StructureFiles::mergeErrors($errors, $this->lockErrors($context, $manifest, $entity, $previous, $table, $schema[$previous]));
         }
 
         return $errors;
@@ -272,7 +272,7 @@ final class StructureTableDesign
      */
     public function proposed(string $context, array $manifest, string $entity): array
     {
-        $aggregate = (string) $this->holderOf($manifest, $entity);
+        $aggregate = (string) StructureFiles::holderOf($manifest, $entity);
         /** @var array<string, string> $state */
         $state = $manifest['entities'][$entity]['state'] ?? [];
         /** @var list<string> $children */
@@ -469,40 +469,10 @@ final class StructureTableDesign
     }
 
     /**
-     * The aggregate whose root or child the entity is, or null.
-     *
-     * @param  array<string, mixed>  $manifest
-     */
-    private function holderOf(array $manifest, string $entity): ?string
-    {
-        foreach (is_array($manifest['aggregates'] ?? null) ? $manifest['aggregates'] : [] as $aggregate => $entry) {
-            if ($aggregate === $entity || (is_array($entry) && in_array($entity, $entry['children'] ?? [], true))) {
-                return (string) $aggregate;
-            }
-        }
-
-        return null;
-    }
-
-    /**
      * Whether a comment says something: written, and no longer the proposal's todo.
      */
     private function says(mixed $comment): bool
     {
         return is_string($comment) && trim($comment) !== '' && ! str_starts_with($comment, self::NULL_TODO);
-    }
-
-    /**
-     * @param  Errors  $errors
-     * @param  Errors  $more
-     * @return Errors
-     */
-    private function merge(array $errors, array $more): array
-    {
-        foreach ($more as $field => $messages) {
-            $errors[$field] = [...($errors[$field] ?? []), ...$messages];
-        }
-
-        return $errors;
     }
 }

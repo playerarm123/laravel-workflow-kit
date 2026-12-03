@@ -93,6 +93,12 @@ final class StructureFiles
     /** A table's or a column's name. */
     public const string SNAKE_NAME = '/^[a-z][a-z0-9_]*$/';
 
+    /** A class's name, or an enum's case: StudlyCase. */
+    public const string STUDLY = '/^[A-Z][A-Za-z0-9]*$/';
+
+    /** A method's, a property's or a parameter's name: camelCase. */
+    public const string CAMEL = '/^[a-z][A-Za-z0-9]*$/';
+
     /**
      * The shared kernel, whose manifest lists only the enums and value objects every context may
      * use. They sit at its root, so their `aggregate` is null; anywhere else it names one.
@@ -614,7 +620,7 @@ final class StructureFiles
 
         $model = $table['model'] ?? null;
 
-        if (! (($model === null && ! in_array('name', $keys, true)) || (is_string($model) && preg_match('/^[A-Z][A-Za-z0-9]*$/', $model) === 1))) {
+        if (! (($model === null && ! in_array('name', $keys, true)) || (is_string($model) && preg_match(self::STUDLY, $model) === 1))) {
             $problems[] = sprintf('%s: "model" must name a class of app/Models%s', $at, in_array('name', $keys, true) ? '' : ', or be null');
         }
 
@@ -812,6 +818,38 @@ final class StructureFiles
     }
 
     /**
+     * The aggregate of a manifest whose root or child the entity is, or null.
+     *
+     * @param  array<string, mixed>  $manifest
+     */
+    public static function holderOf(array $manifest, string $entity): ?string
+    {
+        foreach (is_array($manifest['aggregates'] ?? null) ? $manifest['aggregates'] : [] as $aggregate => $entry) {
+            if ($aggregate === $entity || (is_array($entry) && in_array($entity, $entry['children'] ?? [], true))) {
+                return (string) $aggregate;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The form's errors with more of them added, each under its field.
+     *
+     * @param  array<string, list<string>>  $errors
+     * @param  array<string, list<string>>  $more
+     * @return array<string, list<string>>
+     */
+    public static function mergeErrors(array $errors, array $more): array
+    {
+        foreach ($more as $field => $messages) {
+            $errors[$field] = [...$errors[$field] ?? [], ...$messages];
+        }
+
+        return $errors;
+    }
+
+    /**
      * What an enum or a value object says that its keys alone do not: where it lives, and cases that
      * match the enum's backing.
      *
@@ -824,7 +862,7 @@ final class StructureFiles
 
         if ($context === self::SHARED && $entry['aggregate'] !== null) {
             $problems[] = sprintf('%s.%s: "aggregate" must be null, because the shared kernel has no aggregates', $section, $name);
-        } elseif ($context !== self::SHARED && preg_match('/^[A-Z][A-Za-z0-9]*$/', (string) $entry['aggregate']) !== 1) {
+        } elseif ($context !== self::SHARED && preg_match(self::STUDLY, (string) $entry['aggregate']) !== 1) {
             $problems[] = sprintf('%s.%s: "aggregate" must name the aggregate whose folder holds it', $section, $name);
         }
 
@@ -868,7 +906,7 @@ final class StructureFiles
     private function exceptionProblems(string $context, string $name, array $entry): array
     {
         $problems = [];
-        $studly = fn (mixed $value): bool => is_string($value) && preg_match('/^[A-Z][A-Za-z0-9]*$/', $value) === 1;
+        $studly = fn (mixed $value): bool => is_string($value) && preg_match(self::STUDLY, $value) === 1;
 
         if (! str_ends_with($name, 'Exception') || $name === 'Exception') {
             $problems[] = sprintf('exceptions.%s: a name ends with Exception', $name);
@@ -983,7 +1021,7 @@ final class StructureFiles
         }
 
         foreach (array_keys($entry['state']) as $property) {
-            if (preg_match('/^[a-z][A-Za-z0-9]*$/', (string) $property) !== 1) {
+            if (preg_match(self::CAMEL, (string) $property) !== 1) {
                 $problems[] = sprintf('entities.%s: the state %s is not a camelCase name', $name, $property);
             } elseif ($property === self::ENTITY_ID) {
                 $problems[] = sprintf('entities.%s: "state" holds id, which every entity already has — leave it out', $name);
@@ -1012,7 +1050,7 @@ final class StructureFiles
      */
     private function entryProblems(string $section, string $name, mixed $entry, array $keys): array
     {
-        if (preg_match('/^[A-Z][A-Za-z0-9]*$/', $name) !== 1) {
+        if (preg_match(self::STUDLY, $name) !== 1) {
             return [sprintf('%s.%s: a name is StudlyCase', $section, $name)];
         }
 
@@ -1242,7 +1280,7 @@ final class StructureFiles
 
         $model = $document['model'] ?? null;
 
-        if ($model !== null && (! is_string($model) || preg_match('/^[A-Z][A-Za-z0-9]*$/', $model) !== 1)) {
+        if ($model !== null && (! is_string($model) || preg_match(self::STUDLY, $model) !== 1)) {
             $problems[] = '"model" must be a StudlyCase model name or null';
         }
 
@@ -1268,7 +1306,7 @@ final class StructureFiles
             $problems[] = 'has no "actions" object';
         } else {
             foreach ($actions as $verb => $action) {
-                if (preg_match('/^[A-Z][A-Za-z0-9]*$/', (string) $verb) !== 1) {
+                if (preg_match(self::STUDLY, (string) $verb) !== 1) {
                     $problems[] = sprintf('actions.%s: a verb is StudlyCase', $verb);
 
                     continue;
@@ -1282,7 +1320,7 @@ final class StructureFiles
 
         $policy = $document['policy'] ?? null;
 
-        if ($policy !== null && (! is_array($policy) || ! array_is_list($policy) || array_filter($policy, fn (mixed $ability): bool => ! is_string($ability) || preg_match('/^[a-z][A-Za-z0-9]*$/', $ability) !== 1) !== [])) {
+        if ($policy !== null && (! is_array($policy) || ! array_is_list($policy) || array_filter($policy, fn (mixed $ability): bool => ! is_string($ability) || preg_match(self::CAMEL, $ability) !== 1) !== [])) {
             $problems[] = '"policy" must list camelCase abilities, or be null';
         }
 
@@ -1370,7 +1408,7 @@ final class StructureFiles
             && is_array($method['throws'])
             && array_is_list($method['throws'])
             && array_filter($method['throws'], fn (mixed $exception): bool => ! is_string($exception) || $exception === '') === [])
-            && (! is_array($value) || array_filter(array_keys($value), fn (int|string $name): bool => preg_match('/^[a-z][A-Za-z0-9]*$/', (string) $name) !== 1) === []);
+            && (! is_array($value) || array_filter(array_keys($value), fn (int|string $name): bool => preg_match(self::CAMEL, (string) $name) !== 1) === []);
     }
 
     /**
