@@ -44,11 +44,13 @@ function writeSamplingReaderFixtures(): void
         "Application/{$context}/CrateListSort.php" => "<?php\n\nnamespace App\\Application\\{$context};\n\nenum CrateListSort: string { case Name = 'name'; }\n",
         "Infra/{$context}/SamplingReaderScale.php" => "<?php\n\nnamespace App\\Infra\\{$context};\n\nuse App\\Domain\\{$context}\\Ports\\SamplingScale;\n\nfinal class SamplingReaderScale implements SamplingScale {}\n",
         "Infra/{$context}/SamplingReaderServiceProvider.php" => "<?php\n\nnamespace App\\Infra\\{$context};\n\nuse App\\Domain\\{$context}\\Ports\\SamplingScale;\nuse Illuminate\\Support\\ServiceProvider;\n\nclass SamplingReaderServiceProvider extends ServiceProvider\n{\n    public array \$bindings = [SamplingScale::class => SamplingReaderScale::class];\n}\n",
-        "Application/{$context}/UseCases/ListCrates/ListCratesCommand.php" => "<?php\n\nnamespace App\\Application\\{$context}\\UseCases\\ListCrates;\n\nfinal class ListCratesCommand {}\n",
+        "Application/{$context}/UseCases/ListCrates/ListCratesCommand.php" => "<?php\n\nnamespace App\\Application\\{$context}\\UseCases\\ListCrates;\n\nfinal class ListCratesCommand\n{\n    public function __construct(public readonly string \$sort = '', public readonly string \$direction = '', public readonly string \$search = '', public readonly string \$grade = '', public readonly string \$createdFrom = '', public readonly string \$createdTo = '', public readonly string \$perPage = '') {}\n}\n",
+        "Application/{$context}/UseCases/ListCrates/CrateListRow.php" => "<?php\n\nnamespace App\\Application\\{$context}\\UseCases\\ListCrates;\n\nfinal class CrateListRow\n{\n    public function __construct(public readonly string \$id, public readonly ?string \$label) {}\n\n    /**\n     * @return array{id: string, label: string|null}\n     */\n    public function toArray(): array { return ['id' => \$this->id, 'label' => \$this->label]; }\n}\n",
+        'Infra/Persistence/Eloquent/Queries/EloquentListCratesQuery.php' => "<?php\n\nnamespace App\\Infra\\Persistence\\Eloquent\\Queries;\n\nfinal class EloquentListCratesQuery\n{\n    private const SEARCHABLE_COLUMNS = [\n        'crates.label',\n        // 'crates.note',\n        'crates.code',\n    ];\n}\n",
         "Application/{$context}/UseCases/ListCrates/ListCratesResult.php" => "<?php\n\nnamespace App\\Application\\{$context}\\UseCases\\ListCrates;\n\nfinal class ListCratesResult {}\n",
         "Application/{$context}/UseCases/ListCrates/ListCratesQuery.php" => "<?php\n\nnamespace App\\Application\\{$context}\\UseCases\\ListCrates;\n\ninterface ListCratesQuery {}\n",
         "Application/{$context}/UseCases/ListCrates/ListCratesHandler.php" => "<?php\n\nnamespace App\\Application\\{$context}\\UseCases\\ListCrates;\n\nfinal class ListCratesHandler\n{\n    public function __construct(protected ListCratesQuery \$query) {}\n\n    public function __invoke(ListCratesCommand \$command): ListCratesResult { return new ListCratesResult; }\n}\n",
-        "Application/{$context}/UseCases/CreateCrate/CreateCrateCommand.php" => "<?php\n\nnamespace App\\Application\\{$context}\\UseCases\\CreateCrate;\n\nfinal class CreateCrateCommand {}\n",
+        "Application/{$context}/UseCases/CreateCrate/CreateCrateCommand.php" => "<?php\n\nnamespace App\\Application\\{$context}\\UseCases\\CreateCrate;\n\nuse App\\Domain\\{$context}\\Crate\\Enums\\CrateGrade;\nuse App\\Domain\\Shared\\ValueObjects\\Money;\n\nfinal class CreateCrateCommand\n{\n    public function __construct(public readonly CrateGrade \$grade, public readonly ?string \$note, public readonly Money \$price) {}\n}\n",
         "Application/{$context}/UseCases/CreateCrate/CreateCrateHandler.php" => "<?php\n\nnamespace App\\Application\\{$context}\\UseCases\\CreateCrate;\n\nuse App\\Domain\\{$context}\\Crate\\CrateRepository;\nuse App\\Domain\\{$other}\\Shelf\\ShelfRepository;\nuse App\\Domain\\Shared\\Ports\\IdGenerator;\n\nfinal class CreateCrateHandler\n{\n    public function __construct(protected ShelfRepository \$shelves, protected CrateRepository \$repo, protected IdGenerator \$ids) {}\n\n    public function __invoke(CreateCrateCommand \$command): string { return ''; }\n}\n",
         "Application/{$context}/UseCases/PurgeCratesHandler.php" => "<?php\n\nnamespace App\\Application\\{$context}\\UseCases;\n\nfinal class PurgeCratesHandler\n{\n    public function __invoke(): int { return 0; }\n}\n",
         "Domain/{$context}/Crate/Enums/CrateGrade.php" => "<?php\n\nnamespace App\\Domain\\{$context}\\Crate\\Enums;\n\nenum CrateGrade: string\n{\n    case Top = 'top';\n    case Low = 'low';\n}\n",
@@ -122,6 +124,7 @@ function forgetSamplingReaderFixtures(): void
     File::delete(app_path('Domain/Shared/Enums/SamplingReaderTone.php'));
     File::delete(app_path('Domain/Shared/ValueObjects/SamplingReaderSpan.php'));
     File::delete(app_path('Domain/Shared/Exceptions/SamplingReaderSpanException.php'));
+    File::delete(app_path('Infra/Persistence/Eloquent/Queries/EloquentListCratesQuery.php'));
     File::deleteDirectory(resource_path('js/pages/sampling-trays'));
     File::deleteDirectory(resource_path('js/pages/sampling-reports'));
 
@@ -181,10 +184,23 @@ describe('StructureReader', function () {
 
         it('reads each use case with its shape, and names a repository of another context in full', function () {
             expect($this->reader->read(SAMPLING_READER_CONTEXT)['useCases'])->toBe([
-                'CreateCrate' => ['shape' => 'command', 'returns' => 'string', 'creates' => true, 'query' => false, 'repositories' => ['Crate', SAMPLING_READER_OTHER.'/Shelf']],
-                'ListCrates' => ['shape' => 'command-result', 'returns' => 'result', 'creates' => false, 'query' => true, 'repositories' => []],
+                'CreateCrate' => ['shape' => 'command', 'returns' => 'string', 'creates' => true, 'query' => false, 'repositories' => ['Crate', SAMPLING_READER_OTHER.'/Shelf'], 'fields' => ['grade' => SAMPLING_READER_CONTEXT.'/Crate/CrateGrade', 'note' => '?string', 'price' => 'Shared/Money']],
+                'ListCrates' => ['shape' => 'command-result', 'returns' => 'result', 'creates' => false, 'query' => true, 'repositories' => [], 'fields' => ['grade' => 'string'], 'row' => ['id' => 'string', 'label' => '?string'], 'searchable' => ['code', 'label'], 'sortable' => ['name']],
                 'PurgeCrates' => ['shape' => 'plain', 'returns' => 'int', 'creates' => false, 'query' => false, 'repositories' => []],
             ]);
+        });
+
+        it('reads a list\'s Row only once it names more than its id, as the outline make:use-case writes has nothing else', function () {
+            expect(StructureReader::rowNamesMoreThanId("/**\n * @return array{id: string}\n */"))->toBeFalse()
+                ->and(StructureReader::rowNamesMoreThanId("/**\n * @return array{id: string, label: string|null}\n */"))->toBeTrue()
+                ->and(StructureReader::rowNamesMoreThanId('final class CrateListRow {}'))->toBeFalse();
+        });
+
+        it('names a list\'s row, sort and adapter after what it lists, as make:use-case does', function () {
+            expect(StructureReader::listItemOf('ListCrates'))->toBe('CrateList')
+                ->and(StructureReader::listItemOf('ListLotteryTypes'))->toBe('LotteryTypeList')
+                ->and(StructureReader::listItemOf('OpenCrates'))->toBe('OpenCrates')
+                ->and(StructureReader::listAdapterOf('ListCrates'))->toBe('App\\Infra\\Persistence\\Eloquent\\Queries\\EloquentListCratesQuery');
         });
 
         it('reads a context with nothing in it as empty sections', function () {

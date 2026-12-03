@@ -397,12 +397,28 @@ final class StructurePlanner
                 $arguments['--repo'] = $repository;
             }
 
-            $steps[] = $this->generator(6, "use case {$context}/{$useCase}", $this->reader->handlerClass($context, $useCase) !== null, null, 'make:use-case', $arguments, ["useCase:{$context}/{$useCase}"]);
+            /** @var array<string, string> $fields */
+            $fields = is_array($entry['fields'] ?? null) ? $entry['fields'] : [];
+            $missing = $this->missingTypes($fields, $context, null);
+
+            foreach ($fields as $field => $type) {
+                $arguments['--field'][] = "{$field}:{$type}";
+            }
+
+            $steps[] = $this->generator(
+                6,
+                "use case {$context}/{$useCase}",
+                $this->reader->handlerClass($context, $useCase) !== null,
+                $missing === [] ? null : implode(', ', $missing).(count($missing) === 1 ? ' is' : ' are').' not built yet',
+                'make:use-case',
+                $arguments,
+                ["useCase:{$context}/{$useCase}"],
+            );
 
             if ($entry['query']) {
                 $steps[] = $this->binding(
                     "App\\Application\\{$context}\\UseCases\\{$useCase}\\{$useCase}Query",
-                    "App\\Infra\\Persistence\\Eloquent\\Queries\\Eloquent{$useCase}Query",
+                    StructureReader::listAdapterOf($useCase),
                     "binding {$useCase}Query",
                     ["useCase:{$context}/{$useCase}"],
                 );
@@ -1197,8 +1213,8 @@ final class StructurePlanner
     }
 
     /**
-     * The class types a value object's fields name that the code does not have yet, so the
-     * value object waits for the enums and value objects it is built from.
+     * The class types a value object's fields, or a use case's Command fields, name that the code
+     * does not have yet, so the step waits for the enums and value objects they are built from.
      *
      * @param  array<string, string>  $fields
      * @return list<string>
@@ -1308,13 +1324,8 @@ final class StructurePlanner
         [$context, $name] = explode('/', $reference) + [1 => ''];
 
         foreach (glob($this->rootOf()."/app/Application/{$context}/UseCases/{$name}/*ListRow.php") ?: [] as $file) {
-            if (preg_match('/@return\s+array\{([^}]*)\}/', StructureFiles::text($file), $shape) === 1) {
-                $keys = array_filter(array_map(
-                    fn (string $pair): string => trim(explode(':', $pair)[0]),
-                    explode(',', $shape[1]),
-                ));
-
-                return array_diff($keys, ['id']) !== [];
+            if (preg_match('/@return\s+array\{/', StructureFiles::text($file)) === 1) {
+                return StructureReader::rowNamesMoreThanId(StructureFiles::text($file));
             }
         }
 

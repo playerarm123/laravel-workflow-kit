@@ -213,6 +213,53 @@ describe('StructureComparer', function () {
                 ['matches', 'has no getter — add public function note(): ?string that returns it', "entity:{$context}/Tote"],
             ]);
         });
+
+        it('compares a use case\'s Command fields once the manifest lists them, and says nothing while it leaves them out', function () {
+            $context = SAMPLING_COMPARE_CONTEXT;
+            $folder = app_path("Application/{$context}/UseCases/ShipCrate");
+            File::ensureDirectoryExists($folder);
+            File::put("{$folder}/ShipCrateCommand.php", "<?php\n\nnamespace App\\Application\\{$context}\\UseCases\\ShipCrate;\n\nuse App\\Domain\\{$context}\\Crate\\Enums\\CrateGrade;\n\nfinal class ShipCrateCommand\n{\n    public function __construct(public readonly string \$id, public readonly ?CrateGrade \$grade) {}\n}\n");
+            File::put("{$folder}/ShipCrateHandler.php", "<?php\n\nnamespace App\\Application\\{$context}\\UseCases\\ShipCrate;\n\nfinal class ShipCrateHandler\n{\n    public function __invoke(ShipCrateCommand \$command): void {}\n}\n");
+            $write = fn (array $useCase) => (new StructureFiles(base_path()))->write([
+                'context' => $context,
+                'useCases' => ['ShipCrate' => ['shape' => 'command', 'returns' => 'void', 'creates' => false, 'query' => false, 'repositories' => [], ...$useCase]],
+                'enums' => [
+                    'CrateGrade' => ['aggregate' => 'Crate', 'backing' => 'string', 'cases' => ['Top' => 'top', 'Low' => 'low']],
+                    'CrateStatus' => samplingCompareStatus(['Open' => ['Sealed', 'Shipped'], 'Sealed' => ['Shipped'], 'Shipped' => []]),
+                ],
+            ]);
+            File::deleteDirectory(app_path("Domain/{$context}/Pallet"));
+
+            $write([]);
+            $unsaid = samplingCompareDifferences();
+            $write(['fields' => ['id' => 'string', 'grade' => "?{$context}/Crate/CrateGrade"]]);
+            $same = samplingCompareDifferences();
+            $write(['fields' => ['id' => 'string']]);
+            $other = samplingCompareDifferences(withNode: true);
+
+            expect($unsaid)->toBe([])
+                ->and($same)->toBe([])
+                ->and($other)->toBe([
+                    ['matches', 'useCases.ShipCrate.fields is {"id":"string","grade":"?'.$context.'/Crate/CrateGrade"} in the code but {"id":"string"} in the manifest', "useCase:{$context}/ShipCrate"],
+                ]);
+        });
+
+        it('names what keeps an aggregate in CRUD mode from being built, on the aggregate\'s card', function () {
+            $context = SAMPLING_COMPARE_CONTEXT;
+            (new StructureFiles(base_path()))->write([
+                'context' => $context,
+                'aggregates' => ['Crate' => ['children' => [], 'repository' => true, 'crud' => ['access' => 'signed-in']]],
+                'enums' => [
+                    'CrateGrade' => ['aggregate' => 'Crate', 'backing' => 'string', 'cases' => ['Top' => 'top', 'Low' => 'low']],
+                    'CrateStatus' => samplingCompareStatus(['Open' => ['Sealed', 'Shipped'], 'Sealed' => ['Shipped'], 'Shipped' => []]),
+                ],
+            ]);
+
+            expect(array_values(array_filter(samplingCompareDifferences(withNode: true), fn (array $difference): bool => $difference[0] === 'crud')))->toBe([
+                ['crud', 'aggregates.Crate.crud: CRUD builds from the root\'s table, so design entities.Crate.table first', "aggregate:{$context}/Crate"],
+                ['crud', 'aggregates.Crate.crud: the create form asks for the fields of CreateCrate, so design that use case with its "fields"', "aggregate:{$context}/Crate"],
+            ]);
+        });
     });
 });
 

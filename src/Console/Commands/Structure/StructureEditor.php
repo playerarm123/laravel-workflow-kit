@@ -76,7 +76,16 @@ final class StructureEditor
             $errors['name'][] = "The code already has {$name}. Run `php artisan kit:import --context={$context} --sync` to read it into the manifest.";
         }
 
+        $sent = array_keys($entry);
         $entry = $this->normalised($section, $entry);
+
+        // A key the form does not send keeps what the manifest holds: a use case's Command fields
+        // and list keys, and an aggregate's CRUD mode, are set elsewhere.
+        foreach ([...StructureFiles::OPTIONAL_KEYS, 'crud'] as $key) {
+            if (array_key_exists($key, $entry) && ! in_array($key, $sent, true)) {
+                $entry[$key] = $previous === null ? null : ($manifest[$section][$previous][$key] ?? null);
+            }
+        }
 
         if (array_key_exists('replaces', $entry)) {
             $entry['replaces'] = $previous === null ? null : ($manifest[$section][$previous]['replaces'] ?? null);
@@ -1125,6 +1134,7 @@ final class StructureEditor
 
         foreach (StructureFiles::SECTIONS[$section] as $key => $kind) {
             $value = array_key_exists($key, $entry) ? $entry[$key] : match (true) {
+                in_array($key, StructureFiles::OPTIONAL_KEYS, true), $kind === 'crud' => null,
                 $kind === 'list', StructureFiles::isMap($kind) => [],
                 $kind === 'bool' => false,
                 default => null,

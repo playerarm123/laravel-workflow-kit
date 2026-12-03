@@ -128,6 +128,16 @@ final class StructureComparer
         }
 
         foreach ($valid as $context => $document) {
+            foreach (array_keys($document['aggregates']) as $aggregate) {
+                if (($this->skip)((string) $aggregate)) {
+                    continue;
+                }
+
+                foreach (StructureFiles::crudProblems($document, (string) $aggregate) as $problem) {
+                    $differences[] = $this->difference('crud', $this->files->relativePath($context), $problem, self::contextNode($context, 'aggregates', (string) $aggregate));
+                }
+            }
+
             if (! in_array($context, $code, true)) {
                 $differences[] = $this->difference('in-code', $this->files->relativePath($context), 'names a context with no folder under app/Domain or app/Application', "context:{$context}");
 
@@ -378,6 +388,11 @@ final class StructureComparer
 
         foreach (array_diff($keys, StructureFiles::INTENT_KEYS) as $key) {
             $json = $inJson[$key] ?? null;
+
+            // Left out, the manifest says nothing about it yet (structure.md, OPTIONAL_KEYS).
+            if ($json === null && in_array($key, StructureFiles::OPTIONAL_KEYS, true)) {
+                continue;
+            }
 
             $kind = StructureFiles::SECTIONS[$section][$key];
 

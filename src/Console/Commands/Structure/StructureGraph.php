@@ -261,7 +261,7 @@ final class StructureGraph
             $node = $difference['node'];
             $built = ($statuses[$node ?? ''] ?? null) === null || $statuses[$node ?? '']['status'] === StructurePlanner::DONE;
 
-            if ($node !== null && in_array($difference['check'], ['matches', 'in-code'], true) && $built) {
+            if ($node !== null && ((in_array($difference['check'], ['matches', 'in-code'], true) && $built) || $difference['check'] === 'crud')) {
                 $statuses[$node] = $this->worse(self::RANK, $statuses[$node] ?? null, ['status' => self::DIFFERS, 'reason' => $difference['message'], 'command' => null]);
             }
         }

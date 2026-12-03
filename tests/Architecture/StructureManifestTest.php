@@ -124,4 +124,8 @@ describe('structure manifest', function () {
     it('describes each piece the way the code is built', function () {
         expect(ruleUnexcused('structure', 'matches', structureManifestViolations('matches')))->toBe([]);
     });
+
+    it('keeps every aggregate in CRUD mode free of what its generators cannot write', function () {
+        expect(ruleUnexcused('structure', 'crud', structureManifestViolations('crud')))->toBe([]);
+    });
 });

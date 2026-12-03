@@ -251,6 +251,19 @@ describe('StructurePlanner', function () {
             expect(samplingPlanSteps()["method {$domain}/Sack::fill"])->toBe([StructurePlanner::READY, "php artisan make:entity-method Sack fill --domain={$domain}/Sack --param=colour:SackColour --param=tags:...string --throws=SackFullException --throws=SackTornException"]);
         });
 
+        it('passes a use case its Command fields in order, once every class they name is built', function () {
+            $domain = SAMPLING_PLAN_CONTEXT;
+            $files = new StructureFiles(base_path());
+            $manifest = $files->read($domain);
+            $manifest['useCases']['ShipSack']['fields'] = ['colour' => "{$domain}/Sack/SackColour", 'note' => '?string'];
+            $manifest['useCases']['TidySacks'] = ['shape' => 'command', 'returns' => 'void', 'creates' => false, 'query' => false, 'repositories' => [], 'fields' => ['grade' => "{$domain}/Sack/SackGrade"]];
+            $files->write($manifest);
+            $steps = samplingPlanSteps();
+
+            expect($steps["use case {$domain}/ShipSack"])->toBe([StructurePlanner::READY, "php artisan make:use-case ShipSack --domain={$domain} --command --result --creates --repo=Sack --field=colour:{$domain}/Sack/SackColour '--field=note:?string'"])
+                ->and($steps["use case {$domain}/TidySacks"])->toBe([StructurePlanner::WAITING, "{$domain}/Sack/SackGrade is not built yet"]);
+        });
+
         it('reads the generator options of a port, a service, an application service and a use case off the manifest', function () {
             $steps = samplingPlanSteps();
             $domain = SAMPLING_PLAN_CONTEXT;

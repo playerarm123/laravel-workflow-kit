@@ -10,18 +10,21 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 use Override;
 use Playerarm123\LaravelWorkflowKit\Console\Commands\Concerns\ResolvesDomain;
+use Playerarm123\LaravelWorkflowKit\Console\Commands\Concerns\ResolvesManifestTypes;
 use Playerarm123\LaravelWorkflowKit\Console\Commands\Concerns\WritesClassesFromStubs;
 use Playerarm123\LaravelWorkflowKit\Console\Commands\Structure\StructureFiles;
+use Playerarm123\LaravelWorkflowKit\Console\Commands\Structure\StructureReader;
 use Playerarm123\LaravelWorkflowKit\Console\Commands\Structure\StructureTableWriter;
 use Playerarm123\LaravelWorkflowKit\WorkflowKit;
 
 use function Laravel\Prompts\select;
 
-#[Signature('make:use-case {name : The use case name, without the Handler suffix} {--domain= : Domain that owns the use case, e.g. LotteryDefinition} {--repo= : Domain repository injected into the handler} {--c|command : Also create the command class} {--r|result : Also create the result class; needs --command} {--query : Also create the read query port and its Eloquent adapter; implies --command --result} {--plain : Create the handler without a command or a result} {--reads= : Also create the read class a plain handler hands back, at the root of its context, such as UserDetails} {--creates : Inject the IdGenerator; the handler mints the id of the root it creates} {--force : Overwrite the handler if it already exists}')]
+#[Signature('make:use-case {name : The use case name, without the Handler suffix} {--domain= : Domain that owns the use case, e.g. LotteryDefinition} {--repo= : Domain repository injected into the handler} {--c|command : Also create the command class} {--r|result : Also create the result class; needs --command} {--query : Also create the read query port and its Eloquent adapter; implies --command --result} {--plain : Create the handler without a command or a result} {--reads= : Also create the read class a plain handler hands back, at the root of its context, such as UserDetails} {--creates : Inject the IdGenerator; the handler mints the id of the root it creates} {--field=* : A field of the Command as name:Type, in order, typed as the structure manifest writes it; a list\'s filters are strings} {--force : Overwrite the handler if it already exists}')]
 #[Description('Create a new application use case handler')]
 class MakeUseCaseCommand extends GeneratorCommand implements PromptsForMissingInput
 {
     use ResolvesDomain;
+    use ResolvesManifestTypes;
     use WritesClassesFromStubs;
 
     protected $type = 'Use case handler';
@@ -39,6 +42,21 @@ class MakeUseCaseCommand extends GeneratorCommand implements PromptsForMissingIn
      * @var array<string, mixed>|false|null
      */
     protected array|false|null $designedListTable = false;
+
+    /**
+     * The Command's fields from `--field`, in order: each one's name, the type it is declared with,
+     * and whether that type is an enum.
+     *
+     * @var list<array{name: string, code: string, enum: bool}>
+     */
+    protected array $commandFields = [];
+
+    /**
+     * The classes the Command's fields name from outside its namespace, by the name the code uses.
+     *
+     * @var array<string, string>
+     */
+    protected array $commandImports = [];
 
     #[Override]
     public function handle(): int
@@ -73,6 +91,14 @@ class MakeUseCaseCommand extends GeneratorCommand implements PromptsForMissingIn
 
         if ($this->readName() !== null && ($this->carriesCommand() || $this->carriesResult())) {
             $this->components->error('Only a plain handler hands back a read class. A use case with a Command returns its Result, an id or nothing (handlers.md). Drop --reads or pass --plain.');
+
+            return self::FAILURE;
+        }
+
+        $fieldProblem = $this->readCommandFields();
+
+        if ($fieldProblem !== null) {
+            $this->components->error($fieldProblem);
 
             return self::FAILURE;
         }
@@ -133,6 +159,9 @@ class MakeUseCaseCommand extends GeneratorCommand implements PromptsForMissingIn
             '{{ invokeParameters }}' => $this->carriesCommand() ? $this->commandName().' $command' : '',
             '{{ returnType }}' => $this->returnType(),
             '{{ handlerBody }}' => $this->handlerBody(),
+            '{{ commandImports }}' => $this->commandImportLines(),
+            '{{ commandFields }}' => $this->commandFieldLines(),
+            '{{ listFilters }}' => $this->listFilterLines(),
             '{{ query }}' => $this->queryName(),
             '{{ namespacedQuery }}' => $this->namespacedQuery(),
             '{{ criteria }}' => $this->criteriaName(),
@@ -500,9 +529,7 @@ class MakeUseCaseCommand extends GeneratorCommand implements PromptsForMissingIn
      */
     protected function listItemName(): string
     {
-        $subject = $this->listSubject();
-
-        return $subject === null ? $this->useCaseName() : $subject.'List';
+        return StructureReader::listItemOf($this->useCaseName());
     }
 
     /**
@@ -713,6 +740,119 @@ class MakeUseCaseCommand extends GeneratorCommand implements PromptsForMissingIn
         $aggregate = Str::of($repository)->chopEnd('Repository');
 
         return $this->rootNamespace().'Domain\\'.$this->resolveDomain().'\\'.$aggregate.'\\'.$repository;
+    }
+
+    /**
+     * Reads each `--field` into the Command's code, or says what is wrong with one. A type is
+     * written as the structure manifest writes a use case's (structure.md): a builtin,
+     * `Shared/Name`, `Context/Aggregate/Name`, or any other class by its full name. A list's
+     * filters arrive as raw strings beside the properties every List Command carries.
+     */
+    protected function readCommandFields(): ?string
+    {
+        $this->commandFields = [];
+        $this->commandImports = [];
+        $given = array_values(array_map(strval(...), (array) $this->option('field')));
+
+        if ($given === []) {
+            return null;
+        }
+
+        if (! $this->carriesCommand()) {
+            return 'Only a use case that takes a Command has fields. Drop --field, or pass --command.';
+        }
+
+        $namespace = $this->getNamespace($this->qualifyClass($this->commandName()));
+
+        foreach ($given as $field) {
+            [$name, $type] = array_map(trim(...), explode(':', $field, 2) + [1 => '']);
+
+            if (preg_match('/^[a-z][A-Za-z0-9]*$/', $name) !== 1 || $type === '') {
+                return "The field {$field} is not name:Type with a camelCase name.";
+            }
+
+            if (in_array($name, array_column($this->commandFields, 'name'), true)) {
+                return "The field {$name} is given twice.";
+            }
+
+            if ($this->carriesQuery()) {
+                if (in_array($name, StructureFiles::LIST_COMMAND_DEFAULTS, true)) {
+                    return "Every List Command already carries {$name}, so leave it out of --field.";
+                }
+
+                if ($type !== 'string') {
+                    return "The filter {$name} arrives as a raw string, so its type is string (list-queries.md).";
+                }
+
+                $this->commandFields[] = ['name' => $name, 'code' => 'string', 'enum' => false];
+
+                continue;
+            }
+
+            $resolved = $this->manifestTypeCode($type, (string) $this->resolveDomain(), null, $namespace, $this->commandImports, "the field {$name}");
+
+            if (is_string($resolved)) {
+                return $resolved;
+            }
+
+            $this->commandFields[] = [
+                'name' => $name,
+                'code' => $resolved['code'],
+                'enum' => count($resolved['classes']) === 1 && enum_exists($resolved['classes'][0]),
+            ];
+        }
+
+        return null;
+    }
+
+    /**
+     * The Command's imports: Data, and what its fields name. Without fields, the stub's outline.
+     */
+    protected function commandImportLines(): string
+    {
+        if ($this->commandFields === []) {
+            return "use Spatie\\LaravelData\\Attributes\\WithCast;\nuse Spatie\\LaravelData\\Casts\\EnumCast;\nuse Spatie\\LaravelData\\Data;";
+        }
+
+        $imports = ['Spatie\\LaravelData\\Data', ...array_values($this->commandImports)];
+
+        if (in_array(true, array_column($this->commandFields, 'enum'), true)) {
+            $imports = [...$imports, 'Spatie\\LaravelData\\Attributes\\WithCast', 'Spatie\\LaravelData\\Casts\\EnumCast'];
+        }
+
+        $imports = array_values(array_unique($imports));
+        sort($imports);
+
+        return implode("\n", array_map(fn (string $import): string => "use {$import};", $imports));
+    }
+
+    /**
+     * The Command's constructor, one promoted property per field, an enum cast from its value.
+     * Without fields, the stub's outline.
+     */
+    protected function commandFieldLines(): string
+    {
+        if ($this->commandFields === []) {
+            return "        // define the command payload here, e.g.\n        // public readonly string \$name,\n        // #[WithCast(EnumCast::class)]\n        // public readonly CountryCode \$countryCode,";
+        }
+
+        return implode("\n", array_map(
+            fn (array $field): string => ($field['enum'] ? "        #[WithCast(EnumCast::class)]\n" : '')."        public readonly {$field['code']} \${$field['name']},",
+            $this->commandFields,
+        ));
+    }
+
+    /**
+     * A List Command's filters, each a raw string defaulting to ''. Without fields, the stub's
+     * outline.
+     */
+    protected function listFilterLines(): string
+    {
+        if ($this->commandFields === []) {
+            return "        // one raw string per filter, e.g.\n        // public readonly string \$status = '',";
+        }
+
+        return implode("\n", array_map(fn (array $field): string => "        public readonly string \${$field['name']} = '',", $this->commandFields));
     }
 
     /**

@@ -38,11 +38,11 @@ final class StructureFiles
      * @var array<string, array<string, list<string|null>|string>>
      */
     public const array SECTIONS = [
-        'aggregates' => ['description' => 'string|null', 'children' => 'list', 'repository' => 'bool'],
+        'aggregates' => ['description' => 'string|null', 'children' => 'list', 'repository' => 'bool', 'crud' => 'crud'],
         'services' => ['description' => 'string|null', 'shape' => ['creates', 'data', 'plain'], 'creates' => 'string|null', 'repositories' => 'list', 'exception' => 'bool', 'replaces' => 'string|null'],
         'applicationServices' => ['description' => 'string|null', 'shape' => ['data', 'plain'], 'repositories' => 'list', 'actor' => 'bool', 'exception' => 'bool', 'replaces' => 'string|null'],
         'ports' => ['description' => 'string|null', 'layer' => ['domain', 'application'], 'adapter' => 'string|null', 'replaces' => 'string|null'],
-        'useCases' => ['description' => 'string|null', 'shape' => ['command-result', 'command', 'plain'], 'returns' => 'string', 'creates' => 'bool', 'query' => 'bool', 'repositories' => 'list', 'replaces' => 'string|null'],
+        'useCases' => ['description' => 'string|null', 'shape' => ['command-result', 'command', 'plain'], 'returns' => 'string', 'creates' => 'bool', 'query' => 'bool', 'repositories' => 'list', 'replaces' => 'string|null', 'fields' => 'map:string', 'row' => 'map:string', 'searchable' => 'list', 'sortable' => 'list'],
         'enums' => ['description' => 'string|null', 'aggregate' => 'string|null', 'backing' => ['string', 'int', null], 'cases' => 'map', 'transitions' => 'transitions'],
         'valueObjects' => ['description' => 'string|null', 'aggregate' => 'string|null', 'fields' => 'map:string'],
         'exceptions' => ['description' => 'string|null', 'kind' => ['refusal', 'value', 'application'], 'aggregate' => 'string|null', 'useCase' => 'string|null'],
@@ -119,7 +119,26 @@ final class StructureFiles
      * piece is for. The reader never reports them, the comparison skips them, and a file leaves
      * them out while they are null.
      */
-    public const array INTENT_KEYS = ['replaces', 'description'];
+    public const array INTENT_KEYS = ['replaces', 'description', 'crud'];
+
+    /**
+     * Keys a manifest may leave out while it says nothing about them yet, as a resource's `menu`:
+     * a use case's Command `fields`, and a list's `row`, `searchable` and `sortable`. The reader
+     * reports them, the comparison checks one only once the manifest holds it, and a file leaves
+     * them out while they are null, so a manifest written before they existed stays green.
+     */
+    public const array OPTIONAL_KEYS = ['fields', 'row', 'searchable', 'sortable'];
+
+    /**
+     * Who a CRUD aggregate's policy lets through (`aggregates.{A}.crud.access`): any signed-in user.
+     */
+    public const array CRUD_ACCESS = ['signed-in'];
+
+    /**
+     * The properties every List Command carries from `make:use-case --query` (list-queries.md).
+     * A list's `fields` lists only its filters, the properties beside these.
+     */
+    public const array LIST_COMMAND_DEFAULTS = ['sort', 'direction', 'search', 'createdFrom', 'createdTo', 'perPage'];
 
     /**
      * The longest description a piece, a context or a resource takes: a few sentences for the
@@ -363,7 +382,7 @@ final class StructureFiles
                 foreach (self::SECTIONS[$section] as $key => $kind) {
                     $value = $entry[$key] ?? null;
 
-                    if ($value === null && (in_array($key, self::INTENT_KEYS, true) || $kind === 'table')) {
+                    if ($value === null && (in_array($key, self::INTENT_KEYS, true) || in_array($key, self::OPTIONAL_KEYS, true) || $kind === 'table')) {
                         continue;
                     }
 
@@ -371,6 +390,8 @@ final class StructureFiles
                         $value = self::encodeTable(self::canonicalTable($value, self::TABLE_KEYS));
                     } elseif (is_array($value) && $kind === 'methods') {
                         $value = self::encodeMethods($value);
+                    } elseif (is_array($value) && $kind === 'crud') {
+                        $value = (object) $value;
                     } elseif (is_array($value) && $kind === 'transitions') {
                         $value = (object) self::orderedTransitions($value, is_array($entry['cases'] ?? null) ? $entry['cases'] : []);
                     } elseif (is_array($value) && self::isMap($kind)) {
@@ -565,6 +586,10 @@ final class StructureFiles
 
                 if ($faults === [] && is_array($entry) && $section === 'exceptions') {
                     $problems = [...$problems, ...$this->exceptionProblems($context, (string) $name, $entry)];
+                }
+
+                if ($faults === [] && is_array($entry) && $section === 'useCases') {
+                    $problems = [...$problems, ...$this->useCaseProblems((string) $name, $entry, $document)];
                 }
 
                 if ($faults === [] && is_array($entry) && $section === 'entities') {
@@ -992,6 +1017,132 @@ final class StructureFiles
     }
 
     /**
+     * What a use case's Command fields and list keys say that their kinds alone do not: only a use
+     * case that takes a Command has `fields`, and only a list has `row`, `searchable` and
+     * `sortable`. A list's `fields` leave out the properties every List Command carries. A use case
+     * belongs to no aggregate, so an enum or a value object of this context is named
+     * `{Context}/{Aggregate}/{Name}` there, as the reader writes it. Only what the reader never
+     * writes is refused: a hand-written Command or Row read back by a sync keeps the file readable,
+     * and the editor and the generators hold the rest (a list's filter is a string).
+     *
+     * @param  array<string, mixed>  $entry
+     * @param  array<array-key, mixed>  $document
+     * @return list<string>
+     */
+    private function useCaseProblems(string $name, array $entry, array $document): array
+    {
+        $problems = [];
+        $at = "useCases.{$name}";
+        $fields = is_array($entry['fields'] ?? null) ? $entry['fields'] : null;
+
+        if ($fields !== null && $entry['shape'] === 'plain') {
+            $problems[] = sprintf('%s: a plain use case takes no Command, so leave "fields" out', $at);
+        }
+
+        foreach (['row', 'searchable', 'sortable'] as $key) {
+            if (($entry[$key] ?? null) !== null && $entry['query'] !== true) {
+                $problems[] = sprintf('%s: only a list, which reads through a query port, has "%s"', $at, $key);
+            }
+        }
+
+        $vocabulary = [
+            ...(is_array($document['enums'] ?? null) ? $document['enums'] : []),
+            ...(is_array($document['valueObjects'] ?? null) ? $document['valueObjects'] : []),
+        ];
+
+        foreach ($fields ?? [] as $field => $type) {
+            if ($entry['query'] === true && in_array($field, self::LIST_COMMAND_DEFAULTS, true)) {
+                $problems[] = sprintf('%s.fields: %s is one of the properties every List Command carries, so leave it out', $at, $field);
+            }
+
+            foreach (StructureReader::typeParts((string) $type) as $part) {
+                $designed = $vocabulary[$part] ?? null;
+
+                if (is_array($designed) && is_string($designed['aggregate'] ?? null)) {
+                    $problems[] = sprintf('%s.fields.%s: a use case belongs to no aggregate, so write %s as %s/%s/%s', $at, $field, $part, $document['context'] ?? '', $designed['aggregate'], $part);
+                }
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * What keeps a CRUD aggregate (`aggregates.{A}.crud`) from being built with no code left to
+     * write, one line per reason. Empty for an aggregate without `crud`. A business rule takes an
+     * aggregate out of CRUD mode: a method other than `update`, one that throws, an assertion, a
+     * child, or a status with transitions (states.md). Every property of the root's state is asked
+     * for on the create form (`Create{A}`'s `fields`) or starts as null. A foreign key needs a
+     * picker CRUD mode does not build yet. These are design rules over a valid manifest, so the
+     * comparison names them (*check `crud`*) rather than making the whole file unreadable.
+     *
+     * @param  array<array-key, mixed>  $manifest
+     * @return list<string>
+     */
+    public static function crudProblems(array $manifest, string $aggregate): array
+    {
+        $entry = $manifest['aggregates'][$aggregate] ?? null;
+
+        if (! is_array($entry) || ! is_array($entry['crud'] ?? null)) {
+            return [];
+        }
+
+        $at = "aggregates.{$aggregate}.crud";
+        $leave = 'write it by hand and leave CRUD mode';
+        $problems = [];
+
+        if (($entry['repository'] ?? false) !== true) {
+            $problems[] = sprintf('%s: %s has no repository, which CRUD saves through', $at, $aggregate);
+        }
+
+        foreach (is_array($entry['children'] ?? null) ? $entry['children'] : [] as $child) {
+            $problems[] = sprintf('%s: %s holds the child %s, and CRUD covers an aggregate with no children — %s', $at, $aggregate, $child, $leave);
+        }
+
+        $root = is_array($manifest['entities'][$aggregate] ?? null) ? $manifest['entities'][$aggregate] : [];
+        $table = is_array($root['table'] ?? null) ? $root['table'] : null;
+
+        if ($table === null) {
+            $problems[] = sprintf('%s: CRUD builds from the root\'s table, so design entities.%s.table first', $at, $aggregate);
+        }
+
+        foreach (is_array($root['behaviours'] ?? null) ? $root['behaviours'] : [] as $method => $behaviour) {
+            if ($method !== 'update') {
+                $problems[] = sprintf('%s: %s::%s is a business rule CRUD does not write — %s', $at, $aggregate, $method, $leave);
+            } elseif (is_array($behaviour) && ($behaviour['throws'] ?? []) !== []) {
+                $problems[] = sprintf('%s: %s::update throws, which is a business rule CRUD does not write — %s', $at, $aggregate, $leave);
+            }
+        }
+
+        foreach (array_keys(is_array($root['assertions'] ?? null) ? $root['assertions'] : []) as $method) {
+            $problems[] = sprintf('%s: %s::%s is a business rule CRUD does not write — %s', $at, $aggregate, $method, $leave);
+        }
+
+        $create = $manifest['useCases']["Create{$aggregate}"] ?? null;
+        $asked = is_array($create) && is_array($create['fields'] ?? null) ? $create['fields'] : null;
+
+        if ($asked === null) {
+            $problems[] = sprintf('%s: the create form asks for the fields of Create%s, so design that use case with its "fields"', $at, $aggregate);
+        }
+
+        foreach (is_array($root['state'] ?? null) ? $root['state'] : [] as $property => $type) {
+            $enum = $manifest['enums'][ltrim((string) $type, '?')] ?? null;
+
+            if (is_array($enum) && ($enum['transitions'] ?? null) !== null) {
+                $problems[] = sprintf('%s: the state %s is a status with transitions, a business rule (states.md) — %s', $at, $property, $leave);
+            } elseif ($asked !== null && ! array_key_exists($property, $asked) && ! str_starts_with((string) $type, '?')) {
+                $problems[] = sprintf('%s: the state %s is not on the create form and cannot start as null — add it to Create%s\'s fields, or make it nullable', $at, $property, $aggregate);
+            }
+        }
+
+        foreach (array_keys(is_array($table['foreignKeys'] ?? null) ? $table['foreignKeys'] : []) as $column) {
+            $problems[] = sprintf('%s: the foreign key %s needs a picker, which CRUD mode does not build yet — %s', $at, $column, $leave);
+        }
+
+        return $problems;
+    }
+
+    /**
      * What an entity's entry says that its keys alone do not: that it is the root or a child of the
      * aggregate it names, that it lists something, that its state names camelCase properties other
      * than the `id` every entity already has, and that each method sits in the right group.
@@ -1075,6 +1226,10 @@ final class StructureFiles
                 continue;
             }
 
+            if ($value === null && in_array($key, self::OPTIONAL_KEYS, true)) {
+                continue;
+            }
+
             $fits = match (true) {
                 is_array($kind) => in_array($value, $kind, true),
                 $kind === 'list' => is_array($value) && array_is_list($value) && array_filter($value, fn (mixed $item): bool => ! is_string($item)) === [],
@@ -1084,6 +1239,7 @@ final class StructureFiles
                 $kind === 'map:string' => $this->isMapOf($value, fn (mixed $item): bool => is_string($item) && $item !== ''),
                 $kind === 'methods' => $this->isMethods($value),
                 $kind === 'table' => $value === null || is_array($value),
+                $kind === 'crud' => $value === null || (is_array($value) && array_keys($value) === ['access'] && in_array($value['access'], self::CRUD_ACCESS, true)),
                 $kind === 'transitions' => $value === null || $this->isMapOf($value, fn (mixed $next): bool => is_array($next) && array_is_list($next) && array_filter($next, fn (mixed $case): bool => ! is_string($case)) === []),
                 default => is_string($value) && $value !== '',
             };
@@ -1100,6 +1256,7 @@ final class StructureFiles
                         $kind === 'map:string' => 'an object of names to a type',
                         $kind === 'methods' => 'an object of camelCase method names, each with "params" (names to a type) and "throws" (a list of exceptions)',
                         $kind === 'table' => 'the table the entity maps to, or left out',
+                        $kind === 'crud' => sprintf('{"access": %s}, or left out', implode(' or ', array_map(fn (string $access): string => '"'.$access.'"', self::CRUD_ACCESS))),
                         $kind === 'transitions' => 'null, or an object of each case to the list of cases it may become',
                         default => $kind,
                     },

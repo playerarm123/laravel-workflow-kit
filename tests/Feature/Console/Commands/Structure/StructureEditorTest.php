@@ -183,6 +183,20 @@ describe('StructureEditor', function () {
                 ->and(array_intersect_key(samplingEditManifest(), $vocabulary))->toBe($vocabulary);
         });
 
+        it('keeps a use case\'s Command fields and an aggregate\'s CRUD mode, which its form does not send, through a change and a rename', function () {
+            $manifest = samplingEditManifest();
+            $manifest['useCases']['LoadPallet']['fields'] = ['palletId' => 'string', 'note' => '?string'];
+            $manifest['aggregates']['Pallet']['crud'] = ['access' => 'signed-in'];
+            (new StructureFiles(base_path()))->write($manifest);
+
+            expect(samplingEditor()->savePiece(SAMPLING_EDIT_CONTEXT, samplingEditVersion(), 'useCases', 'LoadPallet', 'StackPallet', ['shape' => 'command', 'returns' => 'string', 'repositories' => ['Pallet']]))->toBe([])
+                ->and(samplingEditManifest()['useCases']['StackPallet']['fields'])->toBe(['palletId' => 'string', 'note' => '?string'])
+                ->and(samplingEditor()->savePiece(SAMPLING_EDIT_CONTEXT, samplingEditVersion(), 'aggregates', 'Pallet', 'Pallet', ['children' => [], 'repository' => true]))->toBe([])
+                ->and(samplingEditManifest()['aggregates']['Pallet'])->toBe(['children' => [], 'repository' => true, 'crud' => ['access' => 'signed-in']])
+                ->and(samplingEditor()->savePiece(SAMPLING_EDIT_CONTEXT, samplingEditVersion(), 'useCases', null, 'PackPallet', ['shape' => 'command', 'returns' => 'void', 'repositories' => ['Pallet']]))->toBe([])
+                ->and(samplingEditManifest()['useCases']['PackPallet'])->not->toHaveKey('fields');
+        });
+
         it('changes and renames a piece the code does not have yet', function () {
             $errors = samplingEditor()->savePiece(SAMPLING_EDIT_CONTEXT, samplingEditVersion(), 'useCases', 'LoadPallet', 'StackPallet', [
                 'shape' => 'command',

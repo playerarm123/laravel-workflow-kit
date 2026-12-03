@@ -59,6 +59,39 @@ function samplingStructureManifest(): array
     ];
 }
 
+/**
+ * A context with one aggregate in CRUD mode, as the screen would design it (structure.md).
+ *
+ * @return array<string, mixed>
+ */
+function samplingCrudManifest(): array
+{
+    return [
+        'context' => 'Shipping',
+        'aggregates' => ['Crate' => ['children' => [], 'repository' => true, 'crud' => ['access' => 'signed-in']]],
+        'services' => [],
+        'applicationServices' => [],
+        'ports' => [],
+        'useCases' => [
+            'CreateCrate' => ['shape' => 'command', 'returns' => 'string', 'creates' => true, 'query' => false, 'repositories' => ['Crate'], 'fields' => ['name' => 'string', 'grade' => 'Shipping/Crate/CrateGrade', 'price' => 'Shared/Money']],
+            'ListCrates' => ['shape' => 'command-result', 'returns' => 'result', 'creates' => false, 'query' => true, 'repositories' => [], 'fields' => ['grade' => 'string'], 'row' => ['id' => 'string', 'name' => 'string'], 'searchable' => ['name'], 'sortable' => ['name', 'created_at']],
+        ],
+        'enums' => ['CrateGrade' => ['aggregate' => 'Crate', 'backing' => 'string', 'cases' => ['Top' => 'top'], 'transitions' => null]],
+        'valueObjects' => [],
+        'exceptions' => [],
+        'entities' => [
+            'Crate' => [
+                'aggregate' => 'Crate',
+                'state' => ['name' => 'string', 'grade' => 'CrateGrade', 'price' => 'Shared/Money', 'note' => '?string'],
+                'behaviours' => ['update' => ['params' => ['name' => 'string', 'note' => '?string'], 'throws' => []]],
+                'assertions' => [],
+                'table' => ['name' => 'crates', 'model' => 'Crate', 'columns' => ['name' => ['type' => 'string', 'length' => 120]], 'foreignKeys' => [], 'indexes' => [], 'timestamps' => true, 'softDeletes' => false],
+            ],
+        ],
+        'tables' => [],
+    ];
+}
+
 beforeEach(function () {
     File::deleteDirectory(samplingStructureFilesRoot());
     $this->files = new StructureFiles(samplingStructureFilesRoot());
@@ -642,6 +675,89 @@ JSON)
                 ->and($this->files->resourceProblems('Crate', $decoded))->toBe([])
                 ->and(array_key_exists('description', json_decode($this->files->encodeResource($resource), true)))->toBeFalse()
                 ->and($this->files->resourceProblems('Crate', [...$resource, 'description' => 42]))->toBe(['"description" must be text of at most 1000 characters, or left out']);
+        });
+    });
+
+    describe('use case keys and CRUD mode', function () {
+        it('writes a use case\'s fields and list keys after what it already holds, and the CRUD mode as an object', function () {
+            $decoded = json_decode($this->files->encode(samplingCrudManifest()), true);
+
+            expect(array_keys($decoded['useCases']['ListCrates']))->toBe(['shape', 'returns', 'creates', 'query', 'repositories', 'fields', 'row', 'searchable', 'sortable'])
+                ->and($decoded['useCases']['ListCrates']['sortable'])->toBe(['created_at', 'name'])
+                ->and($decoded['useCases']['ListCrates']['row'])->toBe(['id' => 'string', 'name' => 'string'])
+                ->and(array_keys($decoded['useCases']['CreateCrate']))->toBe(['shape', 'returns', 'creates', 'query', 'repositories', 'fields'])
+                ->and($decoded['aggregates']['Crate']['crud'])->toBe(['access' => 'signed-in'])
+                ->and($this->files->problems('Shipping', $decoded))->toBe([]);
+        });
+
+        it('leaves the keys out while the manifest says nothing about them', function () {
+            $decoded = json_decode($this->files->encode(samplingStructureManifest()), true);
+
+            expect(array_keys($decoded['useCases']['ShipCrate']))->toBe(['shape', 'returns', 'creates', 'query', 'repositories'])
+                ->and(array_keys($decoded['aggregates']['Crate']))->toBe(['children', 'repository']);
+        });
+
+        it('refuses fields on a plain use case, list keys on any other, a list default among the filters, and a class named as if a use case had an aggregate', function () {
+            $manifest = samplingCrudManifest();
+            $manifest['useCases']['DeleteCrate'] = ['shape' => 'plain', 'returns' => 'void', 'creates' => false, 'query' => false, 'repositories' => ['Crate'], 'fields' => []];
+            $manifest['useCases']['CreateCrate']['row'] = ['id' => 'string'];
+            $manifest['useCases']['CreateCrate']['fields']['grade'] = 'CrateGrade';
+            $manifest['useCases']['ListCrates']['fields'] = ['grade' => '?string', 'search' => 'string'];
+            $manifest['aggregates']['Crate']['crud'] = ['access' => 'admins'];
+
+            expect($this->files->problems('Shipping', $manifest))->toBe([
+                'aggregates.Crate: "crud" must be {"access": "signed-in"}, or left out',
+                'useCases.CreateCrate: only a list, which reads through a query port, has "row"',
+                'useCases.CreateCrate.fields.grade: a use case belongs to no aggregate, so write CrateGrade as Shipping/Crate/CrateGrade',
+                'useCases.ListCrates.fields: search is one of the properties every List Command carries, so leave it out',
+                'useCases.DeleteCrate: a plain use case takes no Command, so leave "fields" out',
+            ]);
+        });
+
+        it('reads back a hand-written list whose filter is no string and whose sort is not a column name, so a sync keeps the file readable', function () {
+            $manifest = samplingCrudManifest();
+            $manifest['useCases']['ListCrates']['fields'] = ['grade' => '?string'];
+            $manifest['useCases']['ListCrates']['sortable'] = ['name.asc'];
+
+            expect($this->files->problems('Shipping', $manifest))->toBe([]);
+        });
+
+        it('finds nothing that keeps a plain CRUD aggregate from being built, nor anything for one that is not in CRUD mode', function () {
+            $manifest = samplingCrudManifest();
+
+            expect(StructureFiles::crudProblems($manifest, 'Crate'))->toBe([])
+                ->and(StructureFiles::crudProblems(samplingStructureManifest(), 'Crate'))->toBe([]);
+        });
+
+        it('names each business rule, missing piece and property with no start that keeps an aggregate out of CRUD mode', function () {
+            $manifest = samplingCrudManifest();
+            $manifest['aggregates']['Crate'] = ['children' => ['Lid'], 'repository' => false, 'crud' => ['access' => 'signed-in']];
+            $manifest['enums']['CrateStatus'] = ['aggregate' => 'Crate', 'backing' => 'string', 'cases' => ['Open' => 'open', 'Shut' => 'shut'], 'transitions' => ['Open' => ['Shut'], 'Shut' => []]];
+            $manifest['entities']['Crate']['state'] = [...$manifest['entities']['Crate']['state'], 'status' => 'CrateStatus', 'weight' => 'int'];
+            $manifest['entities']['Crate']['behaviours'] = ['update' => ['params' => [], 'throws' => ['CrateSealedException']], 'seal' => ['params' => [], 'throws' => []]];
+            $manifest['entities']['Crate']['assertions'] = ['assertIsOpen' => ['params' => [], 'throws' => []]];
+            $manifest['entities']['Crate']['table']['foreignKeys'] = ['shelf_id' => ['table' => 'shelves', 'onDelete' => 'restrict', 'index' => true]];
+
+            expect(StructureFiles::crudProblems($manifest, 'Crate'))->toBe([
+                'aggregates.Crate.crud: Crate has no repository, which CRUD saves through',
+                'aggregates.Crate.crud: Crate holds the child Lid, and CRUD covers an aggregate with no children — write it by hand and leave CRUD mode',
+                'aggregates.Crate.crud: Crate::update throws, which is a business rule CRUD does not write — write it by hand and leave CRUD mode',
+                'aggregates.Crate.crud: Crate::seal is a business rule CRUD does not write — write it by hand and leave CRUD mode',
+                'aggregates.Crate.crud: Crate::assertIsOpen is a business rule CRUD does not write — write it by hand and leave CRUD mode',
+                'aggregates.Crate.crud: the state status is a status with transitions, a business rule (states.md) — write it by hand and leave CRUD mode',
+                'aggregates.Crate.crud: the state weight is not on the create form and cannot start as null — add it to CreateCrate\'s fields, or make it nullable',
+                'aggregates.Crate.crud: the foreign key shelf_id needs a picker, which CRUD mode does not build yet — write it by hand and leave CRUD mode',
+            ]);
+        });
+
+        it('asks for the root\'s table and the create use case\'s fields first', function () {
+            $manifest = samplingCrudManifest();
+            unset($manifest['entities']['Crate']['table'], $manifest['useCases']['CreateCrate']['fields']);
+
+            expect(StructureFiles::crudProblems($manifest, 'Crate'))->toBe([
+                'aggregates.Crate.crud: CRUD builds from the root\'s table, so design entities.Crate.table first',
+                'aggregates.Crate.crud: the create form asks for the fields of CreateCrate, so design that use case with its "fields"',
+            ]);
         });
     });
 });

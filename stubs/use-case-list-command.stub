@@ -15,8 +15,7 @@ final class {{ class }} extends Data
         public readonly string $sort = '',
         public readonly string $direction = '',
         public readonly string $search = '',
-        // one raw string per filter, e.g.
-        // public readonly string $status = '',
+{{ listFilters }}
         public readonly string $createdFrom = '',
         public readonly string $createdTo = '',
         public readonly string $perPage = '',
