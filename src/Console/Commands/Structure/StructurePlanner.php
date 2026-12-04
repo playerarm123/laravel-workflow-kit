@@ -410,7 +410,7 @@ final class StructurePlanner
                 $arguments['--field'][] = "{$field}:{$type}";
             }
 
-            $crud = $this->crudUseCase($context, (string) $useCase, $manifest);
+            $crud = $this->crudUseCase($context, (string) $useCase, $manifest) ?? $this->crudList($context, (string) $useCase, $manifest);
 
             if ($crud !== null) {
                 $arguments = [...$arguments, ...$crud['arguments']];
@@ -782,6 +782,8 @@ final class StructurePlanner
 
             if ($kind === 'grid') {
                 $arguments['--grid'] = true;
+            } elseif ($index !== null && $this->isCrudList($index)) {
+                $arguments['--crud'] = true;
             }
 
             $steps[] = $this->generator(12, "list page {$page}", is_file($this->pagePath($page)), match (true) {
@@ -1330,6 +1332,69 @@ final class StructurePlanner
                 default => null,
             },
         ];
+    }
+
+    /**
+     * The options that write a CRUD aggregate's list from its design (structure.md, "CRUD mode"):
+     * its row, the columns it searches, the keys it sorts by and the enum each filter settles into,
+     * and the root's model when its table names another than the aggregate. It waits for every
+     * type the row and the filters name.
+     *
+     * @param  array<string, mixed>  $manifest
+     * @return array{arguments: array<string, string|list<string>>, waiting: string|null}|null
+     */
+    private function crudList(string $context, string $useCase, array $manifest): ?array
+    {
+        $list = null;
+        $model = null;
+
+        foreach (array_keys(is_array($manifest['aggregates'] ?? null) ? $manifest['aggregates'] : []) as $aggregate) {
+            if (StructureCrud::listName((string) $aggregate) === $useCase) {
+                $list = StructureCrud::design($manifest, (string) $aggregate)['list'] ?? null;
+                $model = $manifest['entities'][$aggregate]['table']['model'] ?? null;
+                $model = is_string($model) && $model !== $aggregate ? $model : null;
+            }
+        }
+
+        if ($list === null) {
+            return null;
+        }
+
+        $pairs = fn (array $properties): array => array_map(fn (string $name, string $type): string => "{$name}:{$type}", array_keys($properties), $properties);
+        $missing = array_values(array_unique([...$this->missingTypes($list['row'], $context, null), ...$this->missingTypes($list['filters'], $context, null)]));
+
+        return [
+            'arguments' => array_filter([
+                '--model' => $model,
+                '--row' => $pairs($list['row']),
+                '--searchable' => $list['searchable'],
+                '--sortable' => $list['sortable'],
+                '--filter' => $pairs($list['filters']),
+            ]),
+            'waiting' => $missing === [] ? null : implode(', ', $missing).(count($missing) === 1 ? ' is' : ' are').' not built yet',
+        ];
+    }
+
+    /**
+     * Whether a `Context/ListItems` reference is the list of a CRUD aggregate whose design writes it
+     * whole, which make:list-page then finishes with `--crud`.
+     */
+    private function isCrudList(string $reference): bool
+    {
+        [$context, $name] = explode('/', $reference) + [1 => ''];
+        $manifest = $this->files->read($context);
+
+        if (! is_array($manifest) || $this->files->problems($context, $manifest) !== []) {
+            return false;
+        }
+
+        foreach (array_keys($manifest['aggregates']) as $aggregate) {
+            if (StructureCrud::listName((string) $aggregate) === $name && (StructureCrud::design($manifest, (string) $aggregate)['list'] ?? null) !== null) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

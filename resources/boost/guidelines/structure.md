@@ -179,7 +179,12 @@ An aggregate whose entry holds `crud` is built from its design with no code left
 - every property of its state is a `string`, `int`, `bool`, `Shared/Money`, `Shared/Percent`, `Shared/CalendarDate` or an enum of the aggregate, maybe nullable: the types the CRUD form has an input for. A `float` is not one: it never travels in a Command or a Row (numbers.md);
 - `Create{Aggregate}` takes a Command, creates the root and saves it through its repository, and each of its `fields` is a property of the state of the same type;
 - `Update{Aggregate}`, when designed, takes a Command whose `fields` are the `id` (`string`) and then `update`'s params, in order, and `update` sets only properties of the state, of the same type;
-- `Delete{Aggregate}`, when designed, is a plain use case that deletes through the root's repository.
+- `Delete{Aggregate}`, when designed, is a plain use case that deletes through the root's repository;
+- `List{Aggregates}`, when designed, reads through its query port and hands back its Result, and designs its `row`, `searchable` and `sortable`:
+  - its `row` starts with `id` (`string`), and each other key is a property of the state of the same type, or `createdAt` (`string`);
+  - it searches text columns of the root's table;
+  - it sorts by `created_at`, which needs the table's timestamps, and by keys of its row;
+  - each of its `fields` is a filter, a `string` it settles into a backed enum the state holds.
 
 These are design rules over a valid manifest, so the comparison names them on the aggregate's card rather than making the whole file unreadable. To keep a rule CRUD does not write, write it by hand and take `crud` out of the entry: the code stays as it is, and from then on it is ordinary code.
 
@@ -188,9 +193,20 @@ While nothing keeps an aggregate out of CRUD mode, its steps write what they lea
 - **`update`**: its step passes `--assigns`, so each param sets the property of its name. The step waits until that state is built.
 - **The repository**: its step passes `--delete` (`hard`, or `soft` when the table keeps deleted rows) when `Delete{Aggregate}` is designed. The interface and the repository then declare `delete()`, and the repository's test gets its two delete cases.
 - **The handlers**: `make:use-case --crud=create|update|delete` writes the whole of the Create, Update and Delete handlers. Each one changes the root through its repository (`save`, `update` or `delete`). In the same transaction it records `{subject}.created`, `.changed` or `.deleted` (audit-log.md), with what `--audit` names: the enums, the amounts and the unique columns, never a personal one. Delete takes the id the controller hands it. A step waits until the root holds its state, `create()` takes each property it is given, `update` is built, or the repository declares `delete()`.
+- **The list**: `make:use-case --query` is given the list's design as `--row`, `--searchable`, `--sortable` and `--filter`, and `--model` when the root's table names another model than the aggregate. It writes:
+  - the Row, one key per `row` entry. Each is read from the column its snake_case name leads to, the way the repository reads the root, and sent as numbers.md and dates.md say: an enum by its value, an amount as its decimal string, a day as `Y-m-d`, `createdAt` in ISO 8601;
+  - one Sort case per `sortable` key, each matched by `sortColumn()`;
+  - one Criteria property per filter, settled with `tryFrom()` in the handler, echoed by `toFilters()`, and applied by a `->when()` in the adapter;
+  - `SEARCHABLE_COLUMNS` from `searchable`.
+
+  The step waits until every type the row and the filters name is built. The list page step then passes `--crud` to `make:list-page`: a column the list does not sort by is not sortable, and each value is shown through `@/lib/numbers`, `@/lib/dates` or its label under the page's prefix (`{prefix}.{key}.{value}`).
 - **The tests**: each of these gets a real case where it gets a todo otherwise, with a sample value of each property:
   - the entity's Unit test holds what `create()` and `reconstitute()` are given in a `beforeEach()`, and checks what each property starts with and carries, and what `update` sets;
-  - each handler's test runs it against the database and reads back the root and its audit entry.
+  - each handler's test runs it against the database and reads back the root and its audit entry;
+  - the list handler's test runs it against the database: it settles each value of the query string and echoes back what it settled on, and it falls back for what it cannot read;
+  - the list adapter's test calls the list query contract with `seedMatching` on the first searchable column. It also checks the keys of the row, and seeds two rows for each filter and each sort key, whose match or order it knows.
+
+  The list page's Browser test keeps its todos until its policy lets a user in.
 
 ## The HTTP layer
 

@@ -93,6 +93,94 @@ final class StructureCrud
             $problems[] = sprintf('%s: Delete%s is a plain use case that deletes the root through %sRepository', $at, $aggregate, $aggregate);
         }
 
+        $list = self::listName($aggregate);
+
+        return is_array($useCases[$list] ?? null) ? [...$problems, ...self::listProblems($manifest, $aggregate, $root, $list, $useCases[$list])] : $problems;
+    }
+
+    /**
+     * The list use case of a CRUD aggregate: `List{As}`, as the structure screen names it.
+     */
+    public static function listName(string $aggregate): string
+    {
+        return 'List'.Str::pluralStudly($aggregate);
+    }
+
+    /**
+     * What keeps a CRUD aggregate's list from being written whole: its design names the row, the
+     * columns it searches and the keys it sorts by, and each of those, like each filter, leads to
+     * the root's state and table.
+     *
+     * @param  array<array-key, mixed>  $manifest
+     * @param  array<array-key, mixed>  $root
+     * @param  array<array-key, mixed>  $useCase
+     * @return list<string>
+     */
+    private static function listProblems(array $manifest, string $aggregate, array $root, string $list, array $useCase): array
+    {
+        $at = "aggregates.{$aggregate}.crud";
+        $context = is_string($manifest['context'] ?? null) ? $manifest['context'] : '';
+        $state = is_array($root['state'] ?? null) ? $root['state'] : [];
+        $table = is_array($root['table'] ?? null) ? $root['table'] : null;
+        $columns = is_array($table['columns'] ?? null) ? $table['columns'] : [];
+        $problems = [];
+
+        if (($useCase['query'] ?? null) !== true || ($useCase['shape'] ?? null) !== 'command-result') {
+            return [sprintf('%s: %s reads its rows through a query port and hands back its Result', $at, $list)];
+        }
+
+        if (! is_array($useCase['row'] ?? null) || ! is_array($useCase['searchable'] ?? null) || ! is_array($useCase['sortable'] ?? null)) {
+            return [sprintf('%s: %s designs its row, searchable and sortable, which its query and its page are written from', $at, $list)];
+        }
+
+        // Without a table, the check already asks for one, and what the list reads from it waits.
+        if ($table !== null && ($table['timestamps'] ?? false) !== true) {
+            $problems[] = sprintf('%s: %s filters and sorts by created_at, so the root\'s table keeps timestamps', $at, $list);
+        }
+
+        $row = $useCase['row'];
+        $keys = array_keys($row);
+
+        if (($keys[0] ?? null) !== 'id' || $row['id'] !== 'string') {
+            $problems[] = sprintf('%s: %s\'s row starts with its id (string)', $at, $list);
+        }
+
+        foreach (array_slice($row, 1, null, true) as $key => $type) {
+            $own = self::ownType($context, $aggregate, (string) $type);
+
+            if (! ($key === 'createdAt' && $type === 'string') && (! array_key_exists($key, $state) || $state[$key] !== $own)) {
+                $problems[] = sprintf('%s: %s\'s row key %s is a property of the state, of the same type, or createdAt (string)', $at, $list, $key);
+            }
+        }
+
+        foreach ($table === null ? [] : $useCase['searchable'] as $column) {
+            $definition = $columns[$column] ?? null;
+
+            if (! is_array($definition) || isset($definition['enum']) || ! in_array($definition['type'] ?? null, ['string', 'char', ...StructureTableWriter::TEXTS], true)) {
+                $problems[] = sprintf('%s: %s searches %s, which is no text column of the root\'s table', $at, $list, $column);
+            }
+        }
+
+        $sortable = array_map(fn (int|string $key): string => Str::snake((string) $key), array_slice($keys, 1));
+
+        if (! in_array('created_at', $useCase['sortable'], true)) {
+            $problems[] = sprintf('%s: %s sorts by created_at, newest first, unless asked otherwise', $at, $list);
+        }
+
+        foreach ($useCase['sortable'] as $value) {
+            if ($value !== 'created_at' && ! in_array($value, $sortable, true)) {
+                $problems[] = sprintf('%s: %s sorts by %s, which is no key of its row', $at, $list, $value);
+            }
+        }
+
+        foreach (is_array($useCase['fields'] ?? null) ? $useCase['fields'] : [] as $field => $type) {
+            $enum = $manifest['enums'][ltrim((string) ($state[$field] ?? ''), '?')] ?? null;
+
+            if ($type !== 'string' || ! is_array($enum) || ($enum['aggregate'] ?? null) !== $aggregate || ($enum['backing'] ?? null) === null) {
+                $problems[] = sprintf('%s: %s\'s filter %s is a string the list settles into a backed enum the state holds', $at, $list, $field);
+            }
+        }
+
         return $problems;
     }
 
@@ -103,10 +191,12 @@ final class StructureCrud
      * - `update`, `delete`: whether Update{A} and Delete{A} are designed;
      * - `audited`: the properties an audit entry records, with their types: the enums, the amounts
      *   and the unique columns, never a personal one (audit-log.md);
-     * - `softDeletes`: whether the root's table keeps deleted rows.
+     * - `softDeletes`: whether the root's table keeps deleted rows;
+     * - `list`: List{As}'s design, when it is designed: its row, the columns it searches, the keys it
+     *   sorts by besides created_at, and the enum each filter settles into, as a use case writes it.
      *
      * @param  array<array-key, mixed>  $manifest
-     * @return array{create: array<string, string>, update: bool, delete: bool, audited: array<string, string>, softDeletes: bool}|null
+     * @return array{create: array<string, string>, update: bool, delete: bool, audited: array<string, string>, softDeletes: bool, list: array{row: array<string, string>, searchable: list<string>, sortable: list<string>, filters: array<string, string>}|null}|null
      */
     public static function design(array $manifest, string $aggregate): ?array
     {
@@ -130,12 +220,26 @@ final class StructureCrud
             }
         }
 
+        /** @var array{row: array<string, string>, searchable: list<string>, sortable: list<string>, fields?: array<string, string>}|null $list */
+        $list = $manifest['useCases'][self::listName($aggregate)] ?? null;
+        $filters = [];
+
+        foreach ($list['fields'] ?? [] as $field => $type) {
+            $filters[$field] = $manifest['context'].'/'.$aggregate.'/'.ltrim($root['state'][$field], '?');
+        }
+
         return [
             'create' => array_intersect_key($root['state'], $fields),
             'update' => isset($manifest['useCases']["Update{$aggregate}"]),
             'delete' => isset($manifest['useCases']["Delete{$aggregate}"]),
             'audited' => $audited,
             'softDeletes' => $root['table']['softDeletes'],
+            'list' => $list === null ? null : [
+                'row' => $list['row'],
+                'searchable' => $list['searchable'],
+                'sortable' => array_values(array_filter($list['sortable'], fn (string $value): bool => $value !== 'created_at')),
+                'filters' => $filters,
+            ],
         ];
     }
 
