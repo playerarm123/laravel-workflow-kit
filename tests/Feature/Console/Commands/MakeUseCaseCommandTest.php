@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\PendingCommand;
 use Playerarm123\LaravelWorkflowKit\Console\Commands\Structure\StructureFiles;
+use Playerarm123\LaravelWorkflowKit\Console\Commands\Structure\StructureReader;
 
 /**
  * Run make:use-case, answering the payload prompt unless the flags already settle it.
@@ -959,4 +960,98 @@ it('creates no query classes unless asked to', function () {
 
     expect(File::exists(useCaseClassPath('ArchiveSamplingItemQuery')))->toBeFalse()
         ->and(File::exists(queryAdapterPath('EloquentArchiveSamplingItemQuery')))->toBeFalse();
+});
+
+describe('--field', function () {
+    beforeEach(function () {
+        File::ensureDirectoryExists(app_path('Domain/SamplingFieldsDomain/Box/Enums'));
+        File::put(app_path('Domain/SamplingFieldsDomain/Box/Enums/SamplingFieldGrade.php'), "<?php\n\nnamespace App\\Domain\\SamplingFieldsDomain\\Box\\Enums;\n\nenum SamplingFieldGrade: string\n{\n    case Top = 'top';\n}\n");
+    });
+
+    afterEach(function () {
+        File::deleteDirectory(app_path('Domain/SamplingFieldsDomain'));
+        File::delete([queryAdapterPath('EloquentListSamplingFieldBoxesQuery'), queryAdapterTestPath('EloquentListSamplingFieldBoxesQuery')]);
+        File::delete(app_path('Application/Sampling/SamplingFieldBoxListSort.php'));
+    });
+
+    it('writes the Command\'s fields in order, an enum cast from its value, and imports what they name', function () {
+        runMakeUseCase([
+            'name' => 'FileSamplingFieldBox',
+            '--domain' => 'Sampling',
+            '--command' => true,
+            '--field' => ['name:string', 'grade:?SamplingFieldsDomain/Box/SamplingFieldGrade', 'price:Shared/Money'],
+        ], carries: null)->assertSuccessful();
+
+        expect(File::get(useCaseClassPath('FileSamplingFieldBox/FileSamplingFieldBoxCommand')))->toBe(<<<'PHP'
+<?php
+
+namespace App\Application\Sampling\UseCases\FileSamplingFieldBox;
+
+use App\Domain\SamplingFieldsDomain\Box\Enums\SamplingFieldGrade;
+use App\Domain\Shared\ValueObjects\Money;
+use Spatie\LaravelData\Attributes\WithCast;
+use Spatie\LaravelData\Casts\EnumCast;
+use Spatie\LaravelData\Data;
+
+final class FileSamplingFieldBoxCommand extends Data
+{
+    public function __construct(
+        public readonly string $name,
+        #[WithCast(EnumCast::class)]
+        public readonly ?SamplingFieldGrade $grade,
+        public readonly Money $price,
+    ) {}
+}
+
+PHP);
+    });
+
+    it('writes fields the structure reader reads back as the manifest wrote them', function () {
+        $fields = ['name' => 'string', 'grade' => '?SamplingFieldsDomain/Box/SamplingFieldGrade', 'price' => 'Shared/Money'];
+
+        runMakeUseCase([
+            'name' => 'FileSamplingFieldBox',
+            '--domain' => 'Sampling',
+            '--command' => true,
+            '--field' => array_map(fn (string $name, string $type): string => "{$name}:{$type}", array_keys($fields), $fields),
+        ], carries: null)->assertSuccessful();
+
+        expect((new StructureReader(base_path()))->read('Sampling')['useCases']['FileSamplingFieldBox']['fields'])->toBe($fields);
+    });
+
+    it('writes a list\'s filters as raw strings beside the properties every List Command carries', function () {
+        runMakeUseCase([
+            'name' => 'ListSamplingFieldBoxes',
+            '--domain' => 'Sampling',
+            '--query' => true,
+            '--field' => ['grade:string', 'colour:string'],
+        ], carries: null)->assertSuccessful();
+
+        expect(File::get(useCaseClassPath('ListSamplingFieldBoxes/ListSamplingFieldBoxesCommand')))
+            ->toContain("        public readonly string \$search = '',\n        public readonly string \$grade = '',\n        public readonly string \$colour = '',\n        public readonly string \$createdFrom = '',")
+            ->not->toContain('one raw string per filter');
+    });
+
+    it('keeps the outline of a Command given no fields', function () {
+        runMakeUseCase(['name' => 'FileSamplingFieldBox', '--domain' => 'Sampling', '--command' => true], carries: null)->assertSuccessful();
+
+        expect(File::get(useCaseClassPath('FileSamplingFieldBox/FileSamplingFieldBoxCommand')))
+            ->toContain("use Spatie\\LaravelData\\Attributes\\WithCast;\nuse Spatie\\LaravelData\\Casts\\EnumCast;\nuse Spatie\\LaravelData\\Data;")
+            ->toContain("        // define the command payload here, e.g.\n        // public readonly string \$name,\n        // #[WithCast(EnumCast::class)]\n        // public readonly CountryCode \$countryCode,\n    ) {}");
+    });
+
+    it('refuses fields on a use case with no Command, a list filter that is not a string or one every List Command has, and a type that names nothing built', function (array $arguments, string $error) {
+        runMakeUseCase(['name' => 'FileSamplingFieldBox', '--domain' => 'Sampling', ...$arguments], carries: null)
+            ->expectsOutputToContain($error)
+            ->assertFailed();
+
+        expect(File::exists(useCaseClassPath('FileSamplingFieldBox/FileSamplingFieldBoxHandler')))->toBeFalse()
+            ->and(File::exists(useCaseClassPath('FileSamplingFieldBoxHandler')))->toBeFalse();
+    })->with([
+        'plain' => [['--plain' => true, '--field' => ['name:string']], 'Only a use case that takes a Command has fields.'],
+        'list filter type' => [['name' => 'ListSamplingFieldBoxes', '--query' => true, '--field' => ['grade:int']], 'The filter grade arrives as a raw string'],
+        'list default' => [['name' => 'ListSamplingFieldBoxes', '--query' => true, '--field' => ['search:string']], 'Every List Command already carries search'],
+        'unbuilt type' => [['--command' => true, '--field' => ['grade:SamplingFieldsDomain/Box/SamplingFieldShade']], 'names no class yet'],
+        'not name:Type' => [['--command' => true, '--field' => ['Grade']], 'is not name:Type'],
+    ]);
 });

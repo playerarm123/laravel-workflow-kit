@@ -2,7 +2,10 @@
 
 namespace Playerarm123\LaravelWorkflowKit\Console\Commands\Structure;
 
+use BackedEnum;
+use Illuminate\Support\Str;
 use ReflectionClass;
+use ReflectionClassConstant;
 use ReflectionEnum;
 use ReflectionEnumBackedCase;
 use ReflectionIntersectionType;
@@ -163,7 +166,7 @@ final class StructureReader
      * The shared kernel holds the kit's base classes and ports, so only its enums and value objects
      * are read.
      *
-     * @return array{context: string, aggregates: array<string, array{children: list<string>, repository: bool}>, services: array<string, array{shape: string, creates: string|null, repositories: list<string>, exception: bool}>, applicationServices: array<string, array{shape: string, repositories: list<string>, actor: bool, exception: bool}>, ports: array<string, array{layer: string, adapter: string|null}>, useCases: array<string, array{shape: string, returns: string, creates: bool, query: bool, repositories: list<string>}>, enums: array<string, array{aggregate: string|null, backing: string|null, cases: array<string, string|int|null>, transitions: array<string, list<string>>|null}>, valueObjects: array<string, array{aggregate: string|null, fields: array<string, string>}>, exceptions: array<string, array{kind: string, aggregate: string|null, useCase: string|null}>, entities: array<string, array{aggregate: string, state: array<string, string>, behaviours: array<string, array{params: array<string, string>, throws: list<string>}>, assertions: array<string, array{params: array<string, string>, throws: list<string>}>, table?: array<string, mixed>}>, tables: array<string, array<string, mixed>>}
+     * @return array{context: string, aggregates: array<string, array{children: list<string>, repository: bool}>, services: array<string, array{shape: string, creates: string|null, repositories: list<string>, exception: bool}>, applicationServices: array<string, array{shape: string, repositories: list<string>, actor: bool, exception: bool}>, ports: array<string, array{layer: string, adapter: string|null}>, useCases: array<string, array{shape: string, returns: string, creates: bool, query: bool, repositories: list<string>, fields?: array<string, string>, row?: array<string, string>, searchable?: list<string>, sortable?: list<string>}>, enums: array<string, array{aggregate: string|null, backing: string|null, cases: array<string, string|int|null>, transitions: array<string, list<string>>|null}>, valueObjects: array<string, array{aggregate: string|null, fields: array<string, string>}>, exceptions: array<string, array{kind: string, aggregate: string|null, useCase: string|null}>, entities: array<string, array{aggregate: string, state: array<string, string>, behaviours: array<string, array{params: array<string, string>, throws: list<string>}>, assertions: array<string, array{params: array<string, string>, throws: list<string>}>, table?: array<string, mixed>}>, tables: array<string, array<string, mixed>>}
      */
     public function read(string $context): array
     {
@@ -1242,7 +1245,13 @@ final class StructureReader
     }
 
     /**
-     * @return array<string, array{shape: string, returns: string, creates: bool, query: bool, repositories: list<string>}>
+     * Each handler, with what its `__invoke()` takes and returns, and what it injects. A use case
+     * that takes a Command lists the Command's constructor as its `fields`, a list's filters only
+     * (StructureFiles::LIST_COMMAND_DEFAULTS aside). A list adds its Row's constructor as `row`, the
+     * columns its adapter searches (`SEARCHABLE_COLUMNS`, without the table) as `searchable`, and
+     * its Sort enum's values as `sortable`, each only once its class exists.
+     *
+     * @return array<string, array{shape: string, returns: string, creates: bool, query: bool, repositories: list<string>, fields?: array<string, string>, row?: array<string, string>, searchable?: list<string>, sortable?: list<string>}>
      */
     private function useCases(string $context): array
     {
@@ -1263,6 +1272,8 @@ final class StructureReader
             $returnsResult = array_filter($returns, fn (string $type): bool => str_ends_with($type, 'Result')) !== [];
             $namespace = substr($class, 0, (int) strrpos($class, '\\'));
 
+            $query = interface_exists("{$namespace}\\{$name}Query");
+
             $useCases[$name] = [
                 'shape' => match (true) {
                     $takesCommand && $returnsResult => 'command-result',
@@ -1271,14 +1282,128 @@ final class StructureReader
                 },
                 'returns' => $returnsResult ? 'result' : implode('|', array_map($this->basename(...), $returns)),
                 'creates' => in_array(self::ID_GENERATOR, $this->constructorTypes($class), true),
-                'query' => interface_exists("{$namespace}\\{$name}Query"),
+                'query' => $query,
                 'repositories' => $this->repositoriesOf($class, $context),
+                ...$this->commandFields($invoke, $context, $query),
+                ...($query ? $this->listKeys($context, $name, $namespace) : []),
             ];
         }
 
         ksort($useCases);
 
         return $useCases;
+    }
+
+    /**
+     * The `fields` of a use case that takes a Command: each parameter of the Command's constructor,
+     * typed as a value object's field is, but from no aggregate, so a class of the context's own
+     * reads `Context/Aggregate/Name`. A list leaves out the properties every List Command carries.
+     *
+     * @return array{fields?: array<string, string>}
+     */
+    private function commandFields(ReflectionMethod $invoke, string $context, bool $query): array
+    {
+        foreach ($invoke->getParameters() as $parameter) {
+            foreach ($this->typeNames($parameter->getType()) as $type) {
+                if (! str_ends_with($type, 'Command') || ! class_exists($type)) {
+                    continue;
+                }
+
+                $fields = [];
+
+                foreach ((new ReflectionClass($type))->getConstructor()?->getParameters() ?? [] as $property) {
+                    if (! $query || ! in_array($property->getName(), StructureFiles::LIST_COMMAND_DEFAULTS, true)) {
+                        $fields[$property->getName()] = $this->fieldType($property->getType(), $context, null);
+                    }
+                }
+
+                return ['fields' => $fields];
+            }
+        }
+
+        return [];
+    }
+
+    /**
+     * A list's `row`, `searchable` and `sortable`, each read from its own class and left out while
+     * that class does not exist: the Row beside the handler, the Eloquent adapter's
+     * `SEARCHABLE_COLUMNS` and the Sort enum at the context's root (list-queries.md). The Row is
+     * read once it names more than its id: until then it is the outline `make:use-case` writes,
+     * which a person fills in, and loading it would keep the outline for the rest of the run.
+     *
+     * @return array{row?: array<string, string>, searchable?: list<string>, sortable?: list<string>}
+     */
+    private function listKeys(string $context, string $name, string $namespace): array
+    {
+        $keys = [];
+        $item = self::listItemOf($name);
+        $row = "{$namespace}\\{$item}Row";
+        $adapter = self::listAdapterOf($name);
+        $sort = "App\\Application\\{$context}\\{$item}Sort";
+
+        $rowFile = $this->root.'/app/'.str_replace('\\', '/', substr($row, strlen('App\\'))).'.php';
+
+        if (is_file($rowFile) && self::rowNamesMoreThanId(StructureFiles::text($rowFile)) && class_exists($row)) {
+            $keys['row'] = [];
+
+            foreach ((new ReflectionClass($row))->getConstructor()?->getParameters() ?? [] as $property) {
+                $keys['row'][$property->getName()] = $this->fieldType($property->getType(), $context, null);
+            }
+        }
+
+        if (class_exists($adapter) && (new ReflectionClass($adapter))->hasConstant('SEARCHABLE_COLUMNS')) {
+            $columns = (new ReflectionClassConstant($adapter, 'SEARCHABLE_COLUMNS'))->getValue();
+            $keys['searchable'] = is_array($columns) ? array_values(array_map(
+                fn (mixed $column): string => Str::afterLast((string) $column, '.'),
+                $columns,
+            )) : [];
+            sort($keys['searchable']);
+        }
+
+        if (enum_exists($sort)) {
+            $keys['sortable'] = array_map(
+                fn (UnitEnum $case): string => $case instanceof BackedEnum ? (string) $case->value : $case->name,
+                $sort::cases(),
+            );
+            sort($keys['sortable']);
+        }
+
+        return $keys;
+    }
+
+    /**
+     * Whether a list's Row, read from its source, sends more than its id: its `toArray()` shape
+     * names another key. `make:use-case --query` writes it with `id` alone.
+     */
+    public static function rowNamesMoreThanId(string $code): bool
+    {
+        if (preg_match('/@return\s+array\{([^}]*)\}/', $code, $shape) !== 1) {
+            return false;
+        }
+
+        $keys = array_filter(array_map(fn (string $pair): string => trim(explode(':', $pair)[0]), explode(',', $shape[1])));
+
+        return array_diff($keys, ['id']) !== [];
+    }
+
+    /**
+     * What a list's row and sort are named after: the singular of what it lists with `List`
+     * appended (`ListCrates` → `CrateList`, so `CrateListRow` and `CrateListSort`), or the use case
+     * itself when it does not start with List. `make:use-case` names them the same way.
+     */
+    public static function listItemOf(string $useCase): string
+    {
+        return str_starts_with($useCase, 'List') && strlen($useCase) > 4
+            ? Str::singular(substr($useCase, 4)).'List'
+            : $useCase;
+    }
+
+    /**
+     * The Eloquent adapter of a list's query port, which `make:use-case --query` writes.
+     */
+    public static function listAdapterOf(string $useCase): string
+    {
+        return "App\\Infra\\Persistence\\Eloquent\\Queries\\Eloquent{$useCase}Query";
     }
 
     /**

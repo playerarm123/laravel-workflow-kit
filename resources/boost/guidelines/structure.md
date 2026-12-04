@@ -55,8 +55,17 @@ These live at fixed paths. *Check `kit-files`.* The ones marked *package* ship i
         "Scale": { "layer": "domain", "adapter": "Infra/Shipping/DigitalScale" }
     },
     "useCases": {
-        "CreateCrate": { "shape": "command", "returns": "string", "creates": true, "query": false, "repositories": ["Crate", "Billing/Invoice"] },
-        "ListCrates": { "shape": "command-result", "returns": "result", "creates": false, "query": true, "repositories": [] }
+        "CreateCrate": {
+            "shape": "command", "returns": "string", "creates": true, "query": false, "repositories": ["Crate", "Billing/Invoice"],
+            "fields": { "grade": "Shipping/Crate/CrateGrade", "note": "?string" }
+        },
+        "ListCrates": {
+            "shape": "command-result", "returns": "result", "creates": false, "query": true, "repositories": [],
+            "fields": { "grade": "string" },
+            "row": { "id": "string", "grade": "string", "createdAt": "string" },
+            "searchable": ["note"],
+            "sortable": ["created_at", "grade"]
+        }
     },
     "enums": {
         "CrateGrade": { "aggregate": "Crate", "backing": "string", "cases": { "Top": "top", "Low": "low" }, "transitions": null },
@@ -114,6 +123,7 @@ These live at fixed paths. *Check `kit-files`.* The ones marked *package* ship i
 
 Each value is read off the code:
 - `aggregates`: a folder `{Context}/{Aggregate}/` whose `{Aggregate}Entity` extends `AggregateRoot` (layers.md). `children` are the classes in its `Entities/`, and `repository` says whether `{Aggregate}Repository` exists.
+  - `crud`, only on an aggregate in CRUD mode: `{"access": "signed-in"}`, who its policy lets through. The generators then write the code a person writes today, so the aggregate is built from its design with none left to write. Like `description`, only the manifest holds it: the reader leaves it out, the comparison skips it, and a sync keeps it. See "CRUD mode" below.
 - `services`: `{Context}/Services/{Name}/{Name}Service`. Its `shape` is one of the three `handle()` shapes in layers.md: `creates`, `data` or `plain`. `creates` names the aggregate a `creates` service builds, and is `null` for the other shapes. `exception` says whether `{Name}Exception` sits beside it (`make:domain-service --exception`).
 - `applicationServices`: `Application/{Context}/Services/{Name}/{Name}Service`. Its `shape` is one of the two `handle()` shapes in layers.md: `data` or `plain`. `repositories` lists the repositories it injects, as `Aggregate` in its own context and `Context/Aggregate` outside it, `actor` says whether it injects `UserContext`, and `exception` whether `{Name}Exception` sits beside it (`make:application-service --exception`). A manifest written before the section existed reads it as `{}`.
 - `ports`: an interface in `Domain/{Context}/Ports/` (`layer: domain`), or at the root of `Application/{Context}/` (`layer: application`). `adapter` is what a provider's `$bindings` binds it to, as a path under `App`, or `null`.
@@ -121,7 +131,11 @@ Each value is read off the code:
   - `returns`: what the handler returns;
   - `creates`: whether it injects `IdGenerator`;
   - `query`: whether a `{Name}Query` port sits beside it (list-queries.md);
-  - `repositories`: the repositories it injects, as `Aggregate` in its own context and `Context/Aggregate` outside it.
+  - `repositories`: the repositories it injects, as `Aggregate` in its own context and `Context/Aggregate` outside it;
+  - `fields`: each parameter of its Command's constructor, in order, typed as a value object's field is. A use case belongs to no aggregate, so an enum or a value object of its own context is written `Context/Aggregate/Name`, never by its name alone. A list lists only its filters, each a `string` as `make:use-case` writes it, and leaves out the properties every List Command carries (`sort`, `direction`, `search`, `createdFrom`, `createdTo`, `perPage`). A plain use case has none;
+  - `row`, `searchable` and `sortable`, on a list only: its Row's constructor, in order; the columns its adapter's `SEARCHABLE_COLUMNS` searches, without the table; and the values of its Sort enum. The Row is read once it names more than its id, since until then it is the outline `make:use-case` writes.
+
+  `fields`, `row`, `searchable` and `sortable` may be left out, as a resource's `menu` may: the manifest says nothing about them yet, so the comparison checks one only once the manifest holds it, and a file leaves out one that is null. `kit:import` and a sync write what the code holds.
 - `enums`: a backed or pure enum in `{Context}/{Aggregate}/Enums/`. `backing` is `string`, `int` or `null`, and `cases` maps each case to its value (`null` for a pure enum), in the order the enum declares them. `transitions` is `null` unless the enum uses `HasTransitions` (states.md). Then it maps every case to the cases its `transitions()` lets it become, `[]` for a final one, both in the order of the cases, whatever order the `match` lists them in.
 - `valueObjects`: a concrete class in `{Context}/{Aggregate}/ValueObjects/`. `fields` maps each constructor parameter to its type, in constructor order. A type is written the way the generators read it back:
   - a builtin as PHP spells it (`string`, `?int`, `string|int`);
@@ -153,6 +167,46 @@ Each value is read off the code:
   A polymorphic reference (a `{x}_id` uuid beside a `{x}_type` string, with no foreign key) is written by hand (migrations.md), so neither column is listed. A manifest written before tables were designed reads the tables the code builds, as one written before exceptions reads its exceptions. Only the shape of a table is checked here; whether a foreign key has the right delete behaviour and an index it leads, or a nullable column says why, is migrations.md's.
 - `replaces`, on a port or a use case and only while a replacement is under way: the adapter it is moving away from, or the use case it stands in for. The code never says it, so the reader leaves it out and the comparison skips it.
 - `description`, on any entry and at the top of the manifest beside `context`: what the piece, or the context as a whole, is for, in the team's own words, at most 1000 characters. Like `replaces`, only the manifest holds it: the reader leaves it out, the comparison skips it, a sync keeps it, and a file leaves it out while it is empty. An entity whose entry holds a description and nothing else keeps its entry. The structure screen draws it on the card.
+
+## CRUD mode
+
+An aggregate whose entry holds `crud` is built from its design with no code left to write: list, create, edit and delete pages, and everything under them. That holds only while the aggregate has no business rule, so the check (*check `crud`*) names each thing that keeps it from being built that way:
+- it needs a repository and the root's designed `table`, and no child;
+- its root has no method but `update`, which throws nothing, and no assertion;
+- no property of its state is a status with `transitions` (states.md);
+- every property of its state is asked for on the create form, `Create{Aggregate}`'s `fields`, or is nullable, so it starts as null;
+- its table has no foreign key, since a field fed from another aggregate needs a picker CRUD mode does not build yet;
+- every property of its state is a `string`, `int`, `bool`, `Shared/Money`, `Shared/Percent`, `Shared/CalendarDate` or an enum of the aggregate, maybe nullable: the types the CRUD form has an input for. A `float` is not one: it never travels in a Command or a Row (numbers.md);
+- `Create{Aggregate}` takes a Command, creates the root and saves it through its repository, and each of its `fields` is a property of the state of the same type;
+- `Update{Aggregate}`, when designed, takes a Command whose `fields` are the `id` (`string`) and then `update`'s params, in order, and `update` sets only properties of the state, of the same type;
+- `Delete{Aggregate}`, when designed, is a plain use case that deletes through the root's repository;
+- `List{Aggregates}`, when designed, reads through its query port and hands back its Result, and designs its `row`, `searchable` and `sortable`:
+  - its `row` starts with `id` (`string`), and each other key is a property of the state of the same type, or `createdAt` (`string`);
+  - it searches text columns of the root's table;
+  - it sorts by `created_at`, which needs the table's timestamps, and by keys of its row;
+  - each of its `fields` is a filter, a `string` it settles into a backed enum the state holds.
+
+These are design rules over a valid manifest, so the comparison names them on the aggregate's card rather than making the whole file unreadable. To keep a rule CRUD does not write, write it by hand and take `crud` out of the entry: the code stays as it is, and from then on it is ordinary code.
+
+While nothing keeps an aggregate out of CRUD mode, its steps write what they leave as todos otherwise. Without `crud` they write what they always have:
+- **`create()`**: each state step passes `--on-create`. A property `Create{Aggregate}` takes becomes a parameter of `create()` (`param`), and any other starts as `null` (`null`).
+- **`update`**: its step passes `--assigns`, so each param sets the property of its name. The step waits until that state is built.
+- **The repository**: its step passes `--delete` (`hard`, or `soft` when the table keeps deleted rows) when `Delete{Aggregate}` is designed. The interface and the repository then declare `delete()`, and the repository's test gets its two delete cases.
+- **The handlers**: `make:use-case --crud=create|update|delete` writes the whole of the Create, Update and Delete handlers. Each one changes the root through its repository (`save`, `update` or `delete`). In the same transaction it records `{subject}.created`, `.changed` or `.deleted` (audit-log.md), with what `--audit` names: the enums, the amounts and the unique columns, never a personal one. Delete takes the id the controller hands it. A step waits until the root holds its state, `create()` takes each property it is given, `update` is built, or the repository declares `delete()`.
+- **The list**: `make:use-case --query` is given the list's design as `--row`, `--searchable`, `--sortable` and `--filter`, and `--model` when the root's table names another model than the aggregate. It writes:
+  - the Row, one key per `row` entry. Each is read from the column its snake_case name leads to, the way the repository reads the root, and sent as numbers.md and dates.md say: an enum by its value, an amount as its decimal string, a day as `Y-m-d`, `createdAt` in ISO 8601;
+  - one Sort case per `sortable` key, each matched by `sortColumn()`;
+  - one Criteria property per filter, settled with `tryFrom()` in the handler, echoed by `toFilters()`, and applied by a `->when()` in the adapter;
+  - `SEARCHABLE_COLUMNS` from `searchable`.
+
+  The step waits until every type the row and the filters name is built. The list page step then passes `--crud` to `make:list-page`: a column the list does not sort by is not sortable, and each value is shown through `@/lib/numbers`, `@/lib/dates` or its label under the page's prefix (`{prefix}.{key}.{value}`).
+- **The tests**: each of these gets a real case where it gets a todo otherwise, with a sample value of each property:
+  - the entity's Unit test holds what `create()` and `reconstitute()` are given in a `beforeEach()`, and checks what each property starts with and carries, and what `update` sets;
+  - each handler's test runs it against the database and reads back the root and its audit entry;
+  - the list handler's test runs it against the database: it settles each value of the query string and echoes back what it settled on, and it falls back for what it cannot read;
+  - the list adapter's test calls the list query contract with `seedMatching` on the first searchable column. It also checks the keys of the row, and seeds two rows for each filter and each sort key, whose match or order it knows.
+
+  The list page's Browser test keeps its todos until its policy lets a user in.
 
 ## The HTTP layer
 
@@ -208,8 +262,9 @@ The starter kit's controllers (`App\Http\Controllers\Settings`) and the kit's ow
 - List every aggregate, enum, value object, domain service, port and use case, every table the migrations build, and every controller method, action, policy ability and page, the code holds. *Check `in-json`.*
 - Give each enum and each value object a name no other one of its kind has in the same context. A section is keyed by name, so a second one would hide the first. *Check `matches`.*
 - Build everything the manifest lists. A piece written into the manifest before its code is a piece still to build, so the check stays red until it exists. *Check `in-code`.*
-- Describe each piece the way the code is built: a use case's shape, what it returns and the repositories it injects, an enum's cases and a value object's fields in their order, where each case of a status may go, and the use cases a controller method or an action calls and the kind of a page. *Check `matches`.*
-- Keep each file in the canonical shape: only the keys above, StudlyCase names, a `context` that matches the file name, cases that fit the enum's backing, transitions that list every case once and lead only to other cases, and an `aggregate` only outside the shared kernel. *Check `files`.*
+- Describe each piece the way the code is built: a use case's shape, what it returns, the repositories it injects, and its Command's fields and a list's row, searchable columns and sort once the manifest lists them, an enum's cases and a value object's fields in their order, where each case of a status may go, and the use cases a controller method or an action calls and the kind of a page. *Check `matches`.*
+- Keep each file in the canonical shape: only the keys above, StudlyCase names, a `context` that matches the file name, cases that fit the enum's backing, transitions that list every case once and lead only to other cases, an `aggregate` only outside the shared kernel, `fields` only on a use case that takes a Command and without the properties every List Command carries, a class of the context's own in `fields` written `Context/Aggregate/Name`, and `row`, `searchable` and `sortable` only on a list. *Check `files`.*
+- Keep an aggregate in CRUD mode free of what its generators cannot write (see "CRUD mode"). *Check `crud`.*
 
 **Don't**
 - Edit the reader's output by hand to make a check pass. Change the code or the manifest so they agree. *Review only.*
@@ -236,7 +291,7 @@ Each step is a `make:*` generator or one line written into a project file. They 
 | enum, value object | `make:enum --case=…` (a status adds `--transitions --transition=Case:Next,Next`), `make:value-object --field=…` | for a value object, every enum and class its fields name |
 | exception, state, method | `make:domain-exception --kind=refusal\|value` (the shared kernel's first, with `--domain=Shared`), `make:entity-state --field=…`, `make:entity-method --param=… --throws=…` | for an exception, its aggregate's root; for a property, its entity, the classes its type names and every property listed before it; for a method, its entity, every class its parameters name and every exception it throws |
 | use case refusal | `make:domain-exception --kind=application [--use-case=…]` | the use case it names |
-| port, service, application service, use case | `make:port`, `make:domain-service`, `make:application-service`, `make:use-case` | nothing |
+| port, service, application service, use case | `make:port`, `make:domain-service`, `make:application-service`, `make:use-case` (`--field=name:Type` for each of `fields`) | for a use case, every class its `fields` name |
 | binding | a line above `// kit:bindings` | the port and its adapter |
 | migration, model | `make:table-migration`, `make:table-model` for each table a context designs | for a migration, every table its foreign keys point at; for a model, every enum its columns name |
 | mapping | `make:repository-mapping` for each repository whose root's table a context designs | the repository, the models, every property of the root's and the children's state, and a property or a column that does not map plainly, which a person maps |
@@ -250,7 +305,7 @@ Each step is a `make:*` generator or one line written into a project file. They 
 
 An exception step builds each exception `exceptions` designs, of its own kind and in its own home, and a domain or application service's step passes `--exception` when its `exception` is true. An application service's step passes the first repository of its own context as `--repo`, or the first of another when it has none of its own, and `--actor` when `actor` is true; `matches` names any other repository the manifest lists and the constructor lacks until it is added by hand. A name a method throws that no manifest designs is built as a refusal of the method's own aggregate when it is named bare. One of the shared kernel or of another aggregate is built from the manifest that designs it, and the method waits for it; one no manifest designs is built by hand. `make:entity-method` writes the method with `@throws` and an empty body, and gives the entity's Unit test a `describe()` for it with a todo for the case that passes and one per exception. The `throw` lines are written by hand, and `matches` names each one the body still lacks.
 
-`make:entity-state` adds one property per step, in the order `state` lists them: a private property the constructor promotes, a parameter of `reconstitute()` passed on to `new self(…)`, and a getter at the end of the Getter Section. It leaves `create()` alone, because what a new entity starts with is a rule a person decides, and says so: until `create()` passes the property, PHPStan and the entity's test name the gap. The repository's `toModel()` and `toEntity()` are written by the mapping step once the entity's table is designed (below), and by hand otherwise (repositories.md). The entity's Unit test gets a todo per property in its `reconstitute()` cases.
+`make:entity-state` adds one property per step, in the order `state` lists them: a private property the constructor promotes, a parameter of `reconstitute()` passed on to `new self(…)`, and a getter at the end of the Getter Section. It leaves `create()` alone, because what a new entity starts with is a rule a person decides, and says so (an aggregate in CRUD mode has decided it on its create form; see "CRUD mode"): until `create()` passes the property, PHPStan and the entity's test name the gap. The repository's `toModel()` and `toEntity()` are written by the mapping step once the entity's table is designed (below), and by hand otherwise (repositories.md). The entity's Unit test gets a todo per property in its `reconstitute()` cases.
 
 A table a context designs, under an entity's `table` or under `tables`, gets two steps:
 - `make:table-migration {table}` writes the migration that creates it, in the shape migrations.md gives it: the uuid key, the foreign keys first and then the columns, each in the order the design lists them, the timestamps, the soft deletes, then the indexes, and a `down()` that drops the table. Once the migrations build the table, the step is done while they build everything the design lists. When the design gains a column, a foreign key, an index, timestamps or soft deletes, the step writes a new migration that adds just that, with a `down()` that drops it again: a built table is never edited in place. Each migration is dated after every migration already there, so one written in the same run as the table it points at runs after it.
@@ -408,4 +463,4 @@ Run `php artisan kit:import` to write the manifest of every context and HTTP res
 
 ## Stepping outside this file
 
-Use `rule-overrides.json` with `"rule": "structure"`, exactly as stack.md describes. The `subject` is the class for `in-json` (the controller of an HTTP resource, or its model when it has none), and the manifest's path from the project root for `files`, `in-code` and `matches`. Only the user may add an entry.
+Use `rule-overrides.json` with `"rule": "structure"`, exactly as stack.md describes. The `subject` is the class for `in-json` (the controller of an HTTP resource, or its model when it has none), and the manifest's path from the project root for `files`, `in-code`, `matches` and `crud`. Only the user may add an entry.

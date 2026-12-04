@@ -106,6 +106,16 @@ describe('StructureSync', function () {
                 ->and($synced['kept'])->toBe(['useCases.RefillBins', 'entities.Bin.drain']);
         });
 
+        it('keeps an aggregate\'s CRUD mode, which only the manifest says', function () {
+            designSamplingSync(function (array $manifest): array {
+                $manifest['aggregates']['Bin']['crud'] = ['access' => 'signed-in'];
+
+                return $manifest;
+            });
+
+            expect($this->sync->syncContext(SAMPLING_SYNC_CONTEXT)['manifest']['aggregates']['Bin']['crud'])->toBe(['access' => 'signed-in']);
+        });
+
         it('takes out what only the manifest lists when it prunes, and an entity left with no method', function () {
             designSamplingSync(function (array $manifest): array {
                 $manifest['useCases']['RefillBins'] = ['shape' => 'plain', 'returns' => 'int', 'creates' => false, 'query' => false, 'repositories' => []];

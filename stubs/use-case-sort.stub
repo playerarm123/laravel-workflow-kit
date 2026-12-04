@@ -9,7 +9,7 @@ namespace {{ namespace }};
  */
 enum {{ class }}: string
 {
-    case CreatedAt = 'created_at';
+{{ sortCases }}
 
     /**
      * Anything the list does not sort by falls back to the default instead of failing:

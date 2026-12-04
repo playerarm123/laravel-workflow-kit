@@ -156,6 +156,18 @@ describe('StructureGraph', function () {
                 ]);
         });
 
+        it('puts what keeps an aggregate out of CRUD mode ahead of the step that would build it', function () {
+            $path = base_path('.kit/structure/'.SAMPLING_GRAPH_CONTEXT.'.json');
+            $manifest = json_decode(File::get($path), true);
+            $manifest['aggregates']['Lid']['crud'] = ['access' => 'signed-in'];
+            (new StructureFiles(base_path()))->write($manifest);
+
+            $lid = samplingGraphNode(samplingGraph()['contexts'][SAMPLING_GRAPH_CONTEXT], 'aggregate:'.SAMPLING_GRAPH_CONTEXT.'/Lid');
+
+            expect($lid)->toMatchArray(['status' => StructureGraph::DIFFERS, 'command' => null])
+                ->and($lid['reason'])->toStartWith('aggregates.Lid.crud: ');
+        });
+
         it('draws a resource with the steps still waiting on code a person writes', function () {
             $view = samplingGraph()['resources'][SAMPLING_GRAPH_RESOURCE];
             $resource = SAMPLING_GRAPH_RESOURCE;

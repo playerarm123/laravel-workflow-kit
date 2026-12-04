@@ -12,7 +12,7 @@ use Playerarm123\LaravelWorkflowKit\Console\Commands\Concerns\ResolvesDomain;
 use Playerarm123\LaravelWorkflowKit\Console\Commands\Concerns\WritesClassesFromStubs;
 use Playerarm123\LaravelWorkflowKit\WorkflowKit;
 
-#[Signature('make:eloquent-repository {name} {--domain= : Domain namespace under App\Domain that owns the entity} {--model= : Eloquent model backing the repository} {--only-repository : Skip the collaborators and create the repository class alone} {--force : Overwrite the repository if it already exists}')]
+#[Signature('make:eloquent-repository {name} {--domain= : Domain namespace under App\Domain that owns the entity} {--model= : Eloquent model backing the repository} {--only-repository : Skip the collaborators and create the repository class alone} {--force : Overwrite the repository if it already exists} {--delete= : Also declare delete(), for a use case that deletes: hard, or soft when the model keeps deleted rows}')]
 #[Description('Create a new Eloquent repository for a domain entity, along with the collaborators it depends on')]
 class MakeEloquentRepositoryCommand extends GeneratorCommand implements PromptsForMissingInput
 {
@@ -94,7 +94,49 @@ class MakeEloquentRepositoryCommand extends GeneratorCommand implements PromptsF
             '{{ namespacedLogPayload }}' => $this->rootNamespace().'Infra\\Logging\\EntityPayloads\\'.$entity.'LogPayload',
             '{{ model }}' => $this->modelName(),
             '{{ namespacedModel }}' => $this->qualifyModel($this->modelName()),
+            '{{ deleteSignature }}' => $this->deletes() ? "\n\n    /**\n     * @throws {$entity}NotFoundException\n     * @throws {$entity}RepositoryException\n     */\n    public function delete({$entity}Entity \$entity): void;" : '',
+            '{{ deleteMethod }}' => $this->deletes() ? "\n\n    #[Override]\n    public function delete({$entity}Entity \$entity): void\n    {\n        \$this->deleteEntity(\$entity);\n    }" : '',
         ];
+    }
+
+    /**
+     * Whether the repository declares delete(), for a use case that deletes (repositories.md).
+     */
+    protected function deletes(): bool
+    {
+        return in_array($this->option('delete'), ['hard', 'soft'], true);
+    }
+
+    /**
+     * The test's cases of delete(), whose titles the repositories check asks for, run on an
+     * entity the contract's `make` hook returns once it is filled in.
+     */
+    protected function deleteCases(): string
+    {
+        $entity = $this->entityName();
+        $model = $this->modelName();
+        $soft = $this->option('delete') === 'soft';
+        $deletes = $soft
+            ? "    it('soft deletes the row so no read finds it any more', function () use (\$make) {\n"
+                ."        \$repository = app({$entity}Repository::class);\n"
+                ."        \$repository->save(\$entity = \$make());\n\n"
+                ."        \$repository->delete(\$entity);\n\n"
+                ."        expect(\$repository->findById(\$entity->id()))->toBeNull()\n"
+                ."            ->and({$model}::withTrashed()->whereKey(\$entity->id())->exists())->toBeTrue();\n"
+                ."    });\n"
+            : "    it('deletes the row and everything the aggregate owns', function () use (\$make) {\n"
+                ."        \$repository = app({$entity}Repository::class);\n"
+                ."        \$repository->save(\$entity = \$make());\n\n"
+                ."        \$repository->delete(\$entity);\n\n"
+                ."        expect({$model}::query()->whereKey(\$entity->id())->exists())->toBeFalse();\n"
+                ."    });\n";
+
+        return "\ndescribe('delete', function () use (\$make) {\n"
+            .$deletes
+            ."\n    it('throws not found from delete when the row no longer exists', function () use (\$make) {\n"
+            ."        expect(fn () => app({$entity}Repository::class)->delete(\$make()))->toThrow({$entity}NotFoundException::class);\n"
+            ."    });\n"
+            ."});\n";
     }
 
     /**
@@ -197,6 +239,23 @@ class MakeEloquentRepositoryCommand extends GeneratorCommand implements PromptsF
             array_values($this->stubReplacements()),
             $this->files->get(WorkflowKit::stubPath('eloquent-repository-test.stub')),
         );
+
+        if ($this->deletes()) {
+            $entity = $this->entityName().'Entity';
+            $make = "    make: fn (): {$entity} => throw new LogicException('Return a valid, never-saved {$entity}.'),";
+
+            if (str_contains($contents, $make) && str_contains($contents, "\n/**\n * Fill in the hooks")) {
+                $contents = str_replace($make, '    make: $make,', $contents);
+                $contents = str_replace("\n/**\n * Fill in the hooks", "\n\$make = fn (): {$entity} => throw new LogicException('Return a valid, never-saved {$entity}.');\n\n/**\n * Fill in the hooks", $contents);
+                $contents = $this->sortImports(str_replace(
+                    "\nuse {$this->stubReplacements()['{{ namespacedRepositoryInterface }}']};",
+                    "\nuse {$this->stubReplacements()['{{ namespacedRepositoryInterface }}']};\nuse {$this->stubReplacements()['{{ namespacedNotFoundException }}']};",
+                    $contents,
+                )).$this->deleteCases();
+            } else {
+                $this->components->warn('The repository test is not laid out the way the kit writes it — write the cases of delete() by hand.');
+            }
+        }
 
         $this->makeDirectory($path);
         $this->files->put($path, $contents);
