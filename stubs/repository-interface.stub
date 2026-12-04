@@ -38,5 +38,5 @@ interface {{ class }}
      * @throws {{ notFoundException }}
      * @throws {{ repositoryException }}
      */
-    public function getById(string $id): {{ entity }};
+    public function getById(string $id): {{ entity }};{{ deleteSignature }}
 }

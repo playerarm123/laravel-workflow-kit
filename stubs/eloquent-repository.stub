@@ -46,7 +46,7 @@ class {{ class }} extends EloquentRepository implements {{ repositoryInterface }
     public function getById(string $id): {{ entity }}
     {
         return $this->getEntity($id);
-    }
+    }{{ deleteMethod }}
 
     #[Override]
     protected function newQuery(): Builder

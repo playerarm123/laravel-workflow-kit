@@ -207,6 +207,28 @@ final class StructureRepositoryMapping
     }
 
     /**
+     * What reads a property back from its column, with `{}` for the column's value, or why the two
+     * do not map plainly: the half of the mapping a designed list's `toRow()` writes, the same way
+     * the repository reads the root (list-queries.md). `$definition` is the column as the table
+     * designs it, and `$cast` what the model casts it to.
+     *
+     * @param  array<string, mixed>  $definition
+     * @param  list<string>  $imports
+     * @return array{read: string}|string
+     */
+    public static function readOf(string $type, array $definition, ?string $cast, string $context, ?string $aggregate, StructureReader $reader, array &$imports): array|string
+    {
+        $column = self::columns(['columns' => ['column' => $definition]])['column'];
+        $named = [];
+        $expressions = self::expressions($type, $column, $cast, $context, (string) $aggregate, $reader, $named, 'cast the column to %s in its model');
+
+        // Carbon is what the write half hands the model; a read never names it.
+        $imports = [...$imports, ...array_values(array_diff($named, [Carbon::class]))];
+
+        return is_string($expressions) ? $expressions : ['read' => $expressions[1]];
+    }
+
+    /**
      * The lines that write one entity's state into its table's columns and read it back, with
      * what stops a property or a column from mapping on its own. `$skip` names the properties a
      * child table holds instead, and `$parentKey` the column that leads a child to its root.

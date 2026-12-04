@@ -2,7 +2,7 @@
 
 namespace {{ namespace }};
 
-use Illuminate\Contracts\Support\Arrayable;
+{{ rowImports }}
 
 /**
  * One row of the list, in the shape the table renders it.
@@ -19,17 +19,16 @@ use Illuminate\Contracts\Support\Arrayable;
 final class {{ class }} implements Arrayable
 {
     public function __construct(
-        public readonly string $id,
-        // describe the rest of the row here
+{{ rowProperties }}
     ) {}
 
     /**
-     * @return array{id: string}
+{{ rowShape }}
      */
     public function toArray(): array
     {
         return [
-            'id' => $this->id,
+{{ rowArray }}
         ];
     }
 }

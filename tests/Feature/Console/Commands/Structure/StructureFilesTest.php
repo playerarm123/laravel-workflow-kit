@@ -750,6 +750,56 @@ JSON)
             ]);
         });
 
+        it('names a property no CRUD input holds, and a use case or update that does not line up with the state', function () {
+            $manifest = samplingCrudManifest();
+            $manifest['valueObjects']['CrateSeal'] = ['aggregate' => 'Crate', 'fields' => ['code' => 'string']];
+            $manifest['entities']['Crate']['state'] = [...$manifest['entities']['Crate']['state'], 'tags' => '?array', 'seal' => '?CrateSeal', 'packedOn' => '?Shared/CalendarDate', 'ratio' => '?float'];
+            $manifest['entities']['Crate']['behaviours']['update']['params'] = ['name' => 'string', 'weight' => 'int'];
+            $manifest['useCases']['CreateCrate']['fields'] = ['name' => 'string', 'grade' => 'Shipping/Crate/CrateGrade', 'price' => 'int'];
+            $manifest['useCases']['UpdateCrate'] = ['shape' => 'command', 'returns' => 'void', 'creates' => false, 'query' => false, 'repositories' => ['Crate'], 'fields' => ['name' => 'string']];
+            $manifest['useCases']['DeleteCrate'] = ['shape' => 'command', 'returns' => 'void', 'creates' => false, 'query' => false, 'repositories' => ['Crate'], 'fields' => ['id' => 'string']];
+
+            expect(StructureFiles::crudProblems($manifest, 'Crate'))->toBe([
+                'aggregates.Crate.crud: the state tags is a ?array, which the CRUD form has no input for — write it by hand and leave CRUD mode',
+                'aggregates.Crate.crud: the state seal is a ?CrateSeal, which the CRUD form has no input for — write it by hand and leave CRUD mode',
+                'aggregates.Crate.crud: the state ratio is a ?float, which the CRUD form has no input for — write it by hand and leave CRUD mode',
+                'aggregates.Crate.crud: Crate::update sets the state it is given, so its weight is a property of the state, of the same type',
+                'aggregates.Crate.crud: CreateCrate\'s field price is a property of the state, of the same type',
+                'aggregates.Crate.crud: UpdateCrate\'s fields are its id (string) and then Crate::update\'s params, in order',
+                'aggregates.Crate.crud: DeleteCrate is a plain use case that deletes the root through CrateRepository',
+            ]);
+        });
+
+        it('finds nothing that keeps a CRUD aggregate with its Update and Delete use cases from being built', function () {
+            $manifest = samplingCrudManifest();
+            $manifest['useCases']['UpdateCrate'] = ['shape' => 'command', 'returns' => 'void', 'creates' => false, 'query' => false, 'repositories' => ['Crate'], 'fields' => ['id' => 'string', 'name' => 'string', 'note' => '?string']];
+            $manifest['useCases']['DeleteCrate'] = ['shape' => 'plain', 'returns' => 'void', 'creates' => false, 'query' => false, 'repositories' => ['Crate']];
+
+            expect(StructureFiles::crudProblems($manifest, 'Crate'))->toBe([]);
+        });
+
+        it('names a CRUD list whose row, search, sort or filter does not lead to the state and its table', function () {
+            $manifest = samplingCrudManifest();
+            $manifest['useCases']['ListCrates'] = [...$manifest['useCases']['ListCrates'], 'fields' => ['note' => 'string'], 'row' => ['id' => 'string', 'name' => 'string', 'weight' => 'int', 'createdAt' => 'string'], 'searchable' => ['name', 'price'], 'sortable' => ['name', 'code']];
+
+            expect(StructureFiles::crudProblems($manifest, 'Crate'))->toBe([
+                'aggregates.Crate.crud: ListCrates\'s row key weight is a property of the state, of the same type, or createdAt (string)',
+                'aggregates.Crate.crud: ListCrates searches price, which is no text column of the root\'s table',
+                'aggregates.Crate.crud: ListCrates sorts by created_at, newest first, unless asked otherwise',
+                'aggregates.Crate.crud: ListCrates sorts by code, which is no key of its row',
+                'aggregates.Crate.crud: ListCrates\'s filter note is a string the list settles into a backed enum the state holds',
+            ]);
+        });
+
+        it('asks a CRUD list for the row, searchable and sortable it is written from', function () {
+            $manifest = samplingCrudManifest();
+            unset($manifest['useCases']['ListCrates']['sortable']);
+
+            expect(StructureFiles::crudProblems($manifest, 'Crate'))->toBe([
+                'aggregates.Crate.crud: ListCrates designs its row, searchable and sortable, which its query and its page are written from',
+            ]);
+        });
+
         it('asks for the root\'s table and the create use case\'s fields first', function () {
             $manifest = samplingCrudManifest();
             unset($manifest['entities']['Crate']['table'], $manifest['useCases']['CreateCrate']['fields']);

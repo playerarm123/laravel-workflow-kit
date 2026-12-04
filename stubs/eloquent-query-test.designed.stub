@@ -1,0 +1,46 @@
+<?php
+
+require_once __DIR__.'/../ListQueryContract.php';
+
+use {{ namespacedAdapter }};
+use {{ namespacedCriteria }};
+use {{ namespacedModel }};
+use {{ namespacedQuery }};
+use {{ namespacedRow }};
+use {{ namespacedSort }};
+use App\Application\Concerns\DateRange;{{ queryTestImports }}
+
+/**
+ * The list query contract, then what this list adds to it: the keys of its row, each filter and
+ * each sort key (list-queries.md, "Tests").
+ */
+$criteria = fn (array $overrides = []): {{ criteria }} => new {{ criteria }}(
+    sort: $overrides['sort'] ?? {{ sort }}::CreatedAt,
+    direction: $overrides['direction'] ?? 'desc',
+    search: $overrides['search'] ?? '',
+{{ criteriaArguments }}    createdAt: DateRange::fromInput('', ''),
+    perPage: $overrides['perPage'] ?? 10,
+);
+
+$ids = fn (array $overrides): array => array_map(fn ({{ rowType }} $row): string => $row->id, app({{ query }}::class)->paginate($criteria($overrides))->items());
+
+listQueryContract(
+    query: {{ query }}::class,
+    criteria: $criteria,
+    seed: fn (int $count) => {{ model }}::factory()->count($count)->create(),
+    break: fn () => breakListQueryColumn('{{ table }}', 'created_at'),
+{{ seedMatching }});
+
+describe('{{ adapter }}', function () use ($criteria, $ids) {
+    it('is what the read port resolves to', function () {
+        expect(app({{ query }}::class))->toBeInstanceOf({{ adapter }}::class);
+    });
+
+    it('reads each row with the keys the page shows', function () use ($criteria) {
+        {{ model }}::factory()->create();
+
+        $row = app({{ query }}::class)->paginate($criteria())->items()[0];
+
+        expect(array_keys($row->toArray()))->toBe([{{ rowKeys }}]);
+    });
+{{ queryCases }}});

@@ -9,7 +9,7 @@ use {{ namespacedRow }};
 use {{ namespacedSort }};
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
-use Override;
+use Override;{{ adapterImports }}
 
 /**
  * See list-queries.md for the shape this adapter must take.
@@ -29,12 +29,8 @@ class {{ class }} extends EloquentListQuery implements {{ query }}
     public function paginate({{ criteria }} $criteria): LengthAwarePaginator
     {
         $query = {{ model }}::query()
-            // ->with([...])  every relation toRow() reads
-            // ->where('{{ table }}.owner_id', $criteria->ownerId)  the scope, first, when the list has one
-            ->tap(fn (Builder $query) => $this->applySearch($query, $criteria->search, self::SEARCHABLE_COLUMNS))
-            // one ->when() per filter, e.g.
-            // ->when($criteria->{{ filterProperty }} !== null, fn (Builder $query) => $query->where('{{ table }}.{{ filterColumn }}', $criteria->{{ filterProperty }}))
-            ->when(! $criteria->createdAt->isEmpty(), fn (Builder $query) => $this->applyCreatedBetween(
+{{ queryHints }}            ->tap(fn (Builder $query) => $this->applySearch($query, $criteria->search, self::SEARCHABLE_COLUMNS))
+{{ filterWhens }}            ->when(! $criteria->createdAt->isEmpty(), fn (Builder $query) => $this->applyCreatedBetween(
                 $query,
                 $criteria->createdAt,
                 '{{ table }}.created_at',
@@ -51,7 +47,7 @@ class {{ class }} extends EloquentListQuery implements {{ query }}
     private function sortColumn({{ sort }} $sort): string
     {
         return match ($sort) {
-            {{ sort }}::CreatedAt => '{{ table }}.created_at',
+{{ sortColumns }}
         };
     }
 

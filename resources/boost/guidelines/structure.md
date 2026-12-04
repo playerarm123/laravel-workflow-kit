@@ -175,9 +175,38 @@ An aggregate whose entry holds `crud` is built from its design with no code left
 - its root has no method but `update`, which throws nothing, and no assertion;
 - no property of its state is a status with `transitions` (states.md);
 - every property of its state is asked for on the create form, `Create{Aggregate}`'s `fields`, or is nullable, so it starts as null;
-- its table has no foreign key, since a field fed from another aggregate needs a picker CRUD mode does not build yet.
+- its table has no foreign key, since a field fed from another aggregate needs a picker CRUD mode does not build yet;
+- every property of its state is a `string`, `int`, `bool`, `Shared/Money`, `Shared/Percent`, `Shared/CalendarDate` or an enum of the aggregate, maybe nullable: the types the CRUD form has an input for. A `float` is not one: it never travels in a Command or a Row (numbers.md);
+- `Create{Aggregate}` takes a Command, creates the root and saves it through its repository, and each of its `fields` is a property of the state of the same type;
+- `Update{Aggregate}`, when designed, takes a Command whose `fields` are the `id` (`string`) and then `update`'s params, in order, and `update` sets only properties of the state, of the same type;
+- `Delete{Aggregate}`, when designed, is a plain use case that deletes through the root's repository;
+- `List{Aggregates}`, when designed, reads through its query port and hands back its Result, and designs its `row`, `searchable` and `sortable`:
+  - its `row` starts with `id` (`string`), and each other key is a property of the state of the same type, or `createdAt` (`string`);
+  - it searches text columns of the root's table;
+  - it sorts by `created_at`, which needs the table's timestamps, and by keys of its row;
+  - each of its `fields` is a filter, a `string` it settles into a backed enum the state holds.
 
 These are design rules over a valid manifest, so the comparison names them on the aggregate's card rather than making the whole file unreadable. To keep a rule CRUD does not write, write it by hand and take `crud` out of the entry: the code stays as it is, and from then on it is ordinary code.
+
+While nothing keeps an aggregate out of CRUD mode, its steps write what they leave as todos otherwise. Without `crud` they write what they always have:
+- **`create()`**: each state step passes `--on-create`. A property `Create{Aggregate}` takes becomes a parameter of `create()` (`param`), and any other starts as `null` (`null`).
+- **`update`**: its step passes `--assigns`, so each param sets the property of its name. The step waits until that state is built.
+- **The repository**: its step passes `--delete` (`hard`, or `soft` when the table keeps deleted rows) when `Delete{Aggregate}` is designed. The interface and the repository then declare `delete()`, and the repository's test gets its two delete cases.
+- **The handlers**: `make:use-case --crud=create|update|delete` writes the whole of the Create, Update and Delete handlers. Each one changes the root through its repository (`save`, `update` or `delete`). In the same transaction it records `{subject}.created`, `.changed` or `.deleted` (audit-log.md), with what `--audit` names: the enums, the amounts and the unique columns, never a personal one. Delete takes the id the controller hands it. A step waits until the root holds its state, `create()` takes each property it is given, `update` is built, or the repository declares `delete()`.
+- **The list**: `make:use-case --query` is given the list's design as `--row`, `--searchable`, `--sortable` and `--filter`, and `--model` when the root's table names another model than the aggregate. It writes:
+  - the Row, one key per `row` entry. Each is read from the column its snake_case name leads to, the way the repository reads the root, and sent as numbers.md and dates.md say: an enum by its value, an amount as its decimal string, a day as `Y-m-d`, `createdAt` in ISO 8601;
+  - one Sort case per `sortable` key, each matched by `sortColumn()`;
+  - one Criteria property per filter, settled with `tryFrom()` in the handler, echoed by `toFilters()`, and applied by a `->when()` in the adapter;
+  - `SEARCHABLE_COLUMNS` from `searchable`.
+
+  The step waits until every type the row and the filters name is built. The list page step then passes `--crud` to `make:list-page`: a column the list does not sort by is not sortable, and each value is shown through `@/lib/numbers`, `@/lib/dates` or its label under the page's prefix (`{prefix}.{key}.{value}`).
+- **The tests**: each of these gets a real case where it gets a todo otherwise, with a sample value of each property:
+  - the entity's Unit test holds what `create()` and `reconstitute()` are given in a `beforeEach()`, and checks what each property starts with and carries, and what `update` sets;
+  - each handler's test runs it against the database and reads back the root and its audit entry;
+  - the list handler's test runs it against the database: it settles each value of the query string and echoes back what it settled on, and it falls back for what it cannot read;
+  - the list adapter's test calls the list query contract with `seedMatching` on the first searchable column. It also checks the keys of the row, and seeds two rows for each filter and each sort key, whose match or order it knows.
+
+  The list page's Browser test keeps its todos until its policy lets a user in.
 
 ## The HTTP layer
 
@@ -276,7 +305,7 @@ Each step is a `make:*` generator or one line written into a project file. They 
 
 An exception step builds each exception `exceptions` designs, of its own kind and in its own home, and a domain or application service's step passes `--exception` when its `exception` is true. An application service's step passes the first repository of its own context as `--repo`, or the first of another when it has none of its own, and `--actor` when `actor` is true; `matches` names any other repository the manifest lists and the constructor lacks until it is added by hand. A name a method throws that no manifest designs is built as a refusal of the method's own aggregate when it is named bare. One of the shared kernel or of another aggregate is built from the manifest that designs it, and the method waits for it; one no manifest designs is built by hand. `make:entity-method` writes the method with `@throws` and an empty body, and gives the entity's Unit test a `describe()` for it with a todo for the case that passes and one per exception. The `throw` lines are written by hand, and `matches` names each one the body still lacks.
 
-`make:entity-state` adds one property per step, in the order `state` lists them: a private property the constructor promotes, a parameter of `reconstitute()` passed on to `new self(…)`, and a getter at the end of the Getter Section. It leaves `create()` alone, because what a new entity starts with is a rule a person decides, and says so: until `create()` passes the property, PHPStan and the entity's test name the gap. The repository's `toModel()` and `toEntity()` are written by the mapping step once the entity's table is designed (below), and by hand otherwise (repositories.md). The entity's Unit test gets a todo per property in its `reconstitute()` cases.
+`make:entity-state` adds one property per step, in the order `state` lists them: a private property the constructor promotes, a parameter of `reconstitute()` passed on to `new self(…)`, and a getter at the end of the Getter Section. It leaves `create()` alone, because what a new entity starts with is a rule a person decides, and says so (an aggregate in CRUD mode has decided it on its create form; see "CRUD mode"): until `create()` passes the property, PHPStan and the entity's test name the gap. The repository's `toModel()` and `toEntity()` are written by the mapping step once the entity's table is designed (below), and by hand otherwise (repositories.md). The entity's Unit test gets a todo per property in its `reconstitute()` cases.
 
 A table a context designs, under an entity's `table` or under `tables`, gets two steps:
 - `make:table-migration {table}` writes the migration that creates it, in the shape migrations.md gives it: the uuid key, the foreign keys first and then the columns, each in the order the design lists them, the timestamps, the soft deletes, then the indexes, and a `down()` that drops the table. Once the migrations build the table, the step is done while they build everything the design lists. When the design gains a column, a foreign key, an index, timestamps or soft deletes, the step writes a new migration that adds just that, with a `down()` that drops it again: a built table is never edited in place. Each migration is dated after every migration already there, so one written in the same run as the table it points at runs after it.
