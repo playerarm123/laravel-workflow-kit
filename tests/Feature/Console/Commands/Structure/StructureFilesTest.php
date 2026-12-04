@@ -778,6 +778,28 @@ JSON)
             expect(StructureFiles::crudProblems($manifest, 'Crate'))->toBe([]);
         });
 
+        it('names a CRUD list whose row, search, sort or filter does not lead to the state and its table', function () {
+            $manifest = samplingCrudManifest();
+            $manifest['useCases']['ListCrates'] = [...$manifest['useCases']['ListCrates'], 'fields' => ['note' => 'string'], 'row' => ['id' => 'string', 'name' => 'string', 'weight' => 'int', 'createdAt' => 'string'], 'searchable' => ['name', 'price'], 'sortable' => ['name', 'code']];
+
+            expect(StructureFiles::crudProblems($manifest, 'Crate'))->toBe([
+                'aggregates.Crate.crud: ListCrates\'s row key weight is a property of the state, of the same type, or createdAt (string)',
+                'aggregates.Crate.crud: ListCrates searches price, which is no text column of the root\'s table',
+                'aggregates.Crate.crud: ListCrates sorts by created_at, newest first, unless asked otherwise',
+                'aggregates.Crate.crud: ListCrates sorts by code, which is no key of its row',
+                'aggregates.Crate.crud: ListCrates\'s filter note is a string the list settles into a backed enum the state holds',
+            ]);
+        });
+
+        it('asks a CRUD list for the row, searchable and sortable it is written from', function () {
+            $manifest = samplingCrudManifest();
+            unset($manifest['useCases']['ListCrates']['sortable']);
+
+            expect(StructureFiles::crudProblems($manifest, 'Crate'))->toBe([
+                'aggregates.Crate.crud: ListCrates designs its row, searchable and sortable, which its query and its page are written from',
+            ]);
+        });
+
         it('asks for the root\'s table and the create use case\'s fields first', function () {
             $manifest = samplingCrudManifest();
             unset($manifest['entities']['Crate']['table'], $manifest['useCases']['CreateCrate']['fields']);

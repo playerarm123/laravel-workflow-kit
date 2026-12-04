@@ -29,8 +29,13 @@ use ReflectionNamedType;
  *
  * `--types-only` writes the TypeScript twins alone, for a list that replaces another behind a page
  * that already exists (structure.md): kit:apply then points that page at them.
+ *
+ * `--crud` finishes a CRUD aggregate's table (structure.md, "CRUD mode"): a column its Sort does not
+ * name is not sortable, and each value is shown through the kit, an amount and a day through
+ * `@/lib/numbers` and `@/lib/dates`, `created_at` as a point in time, and an enum or a bool by its
+ * label under the page's prefix.
  */
-#[Signature('make:list-page {name : The list use case, e.g. ListLotteryTypes} {--domain= : Context under App\Application that owns the list use case} {--grid : Write a grid of cards loaded as the user scrolls instead of a table} {--types-only : Write only the TypeScript types, for a page that already exists}')]
+#[Signature('make:list-page {name : The list use case, e.g. ListLotteryTypes} {--domain= : Context under App\Application that owns the list use case} {--grid : Write a grid of cards loaded as the user scrolls instead of a table} {--types-only : Write only the TypeScript types, for a page that already exists} {--crud : For a CRUD aggregate\'s table: sort only by the keys its Sort names, and show each value through the kit\'s formatters and labels}')]
 #[Description('Create the table or grid page, toolbar and TypeScript types of a list from its PHP row and criteria')]
 class MakeListPageCommand extends Command implements PromptsForMissingInput
 {
@@ -441,9 +446,11 @@ class MakeListPageCommand extends Command implements PromptsForMissingInput
         ];
         uksort($componentImports, 'strcasecmp');
 
-        $columns = array_map(
+        $keys = array_values(array_filter(array_map(fn (string $key): string => rtrim($key, '?'), array_keys($row)), fn (string $key): bool => $key !== 'id'));
+        $crud = $this->option('crud') ? $this->crudColumns($keys) : null;
+        $columns = $crud['columns'] ?? array_map(
             fn (string $key): string => sprintf("        columnHelper.accessor('%s', { header: '%s' }),", $key, $this->lang($key)),
-            array_values(array_filter(array_map(fn (string $key): string => rtrim($key, '?'), array_keys($row)), fn (string $key): bool => $key !== 'id')),
+            $keys,
         );
 
         return $this->writeFromStub(
@@ -454,8 +461,94 @@ class MakeListPageCommand extends Command implements PromptsForMissingInput
                 '{{ componentImports }}' => implode("\n", $componentImports),
                 '{{ typeImports }}' => $this->sortedNames([$this->filtersType(), $this->rowType(), $this->queryType(), 'Paginated', 'SortState']),
                 '{{ columns }}' => implode("\n", $columns),
+                ...$crud['replacements'] ?? [],
             ],
         );
+    }
+
+    /**
+     * The columns of a CRUD aggregate's table, and what the page needs for them besides: the
+     * formatters it imports and the values of `useTranslation()` they read.
+     *
+     * @param  list<string>  $keys  the row's keys, `id` aside
+     * @return array{columns: list<string>, replacements: array<string, string>}
+     */
+    protected function crudColumns(array $keys): array
+    {
+        $sort = $this->laravel->getNamespace().'Application\\'.$this->resolveDomain().'\\'.$this->item().'ListSort';
+        $sortable = enum_exists($sort) && is_subclass_of($sort, BackedEnum::class) ? array_map(fn (BackedEnum $case): string => (string) $case->value, $sort::cases()) : [];
+        $types = [];
+
+        foreach ((new ReflectionMethod($this->namespacedRow(), '__construct'))->getParameters() as $parameter) {
+            $types[Str::snake($parameter->getName())] = $parameter->getType();
+        }
+
+        $columns = [];
+        $imports = [];
+        $reads = [];
+
+        foreach ($keys as $key) {
+            $type = $types[$key] ?? null;
+            $class = $type instanceof ReflectionNamedType ? $type->getName() : '';
+            [$format, $module, $arguments] = match (true) {
+                $key === 'created_at' => ['formatDateTime', '@/lib/dates', ['locale', 'timezone']],
+                str_ends_with($class, '\\Domain\\Shared\\ValueObjects\\Money') => ['formatMoney', '@/lib/numbers', ['locale', 'currency']],
+                str_ends_with($class, '\\Domain\\Shared\\ValueObjects\\Percent') => ['formatPercent', '@/lib/numbers', ['locale']],
+                str_ends_with($class, '\\Domain\\Shared\\ValueObjects\\CalendarDate') => ['formatCalendarDate', '@/lib/dates', ['locale']],
+                default => [null, null, []],
+            };
+
+            $expression = match (true) {
+                $format !== null => $format.'({value}, '.implode(', ', $arguments).')',
+                is_subclass_of($class, BackedEnum::class) => 't(`'.$this->lang($key).'.${{value}}`)',
+                $class === 'bool' => "t({value} ? '".$this->lang($key.'.true')."' : '".$this->lang($key.'.false')."')",
+                default => null,
+            };
+
+            if (is_subclass_of($class, BackedEnum::class)) {
+                foreach ($class::cases() as $case) {
+                    $this->lang($key.'.'.$case->value);
+                }
+            }
+
+            if ($format !== null && $module !== null) {
+                $imports[$module][] = $format;
+                $reads = [...$reads, ...$arguments];
+            }
+
+            $options = ["            header: '".$this->lang($key)."',"];
+
+            if (! in_array($key, $sortable, true)) {
+                $options[] = '            enableSorting: false,';
+            }
+
+            if ($expression !== null) {
+                $options[] = $type?->allowsNull()
+                    ? "            cell: (info) => {\n                const value = info.getValue();\n\n                return value === null ? '' : ".str_replace('{value}', 'value', $expression).";\n            },"
+                    : '            cell: (info) => '.str_replace('{value}', 'info.getValue()', $expression).',';
+            }
+
+            $columns[] = count($options) === 1
+                ? sprintf("        columnHelper.accessor('%s', { header: '%s' }),", $key, $this->lang($key))
+                : "        columnHelper.accessor('{$key}', {\n".implode("\n", $options)."\n        }),";
+        }
+
+        ksort($imports);
+        $lines = array_map(function (string $module, array $names): string {
+            $names = array_values(array_unique($names));
+            sort($names);
+
+            return 'import { '.implode(', ', $names).' } from '."'{$module}';";
+        }, array_keys($imports), $imports);
+        $reads = array_values(array_intersect(['locale', 'timezone', 'currency'], $reads));
+
+        return [
+            'columns' => $columns,
+            'replacements' => [
+                "import { useTranslation } from '@/hooks/use-translation';" => implode("\n", ["import { useTranslation } from '@/hooks/use-translation';", ...$lines]),
+                '    const { t } = useTranslation();' => '    const { '.implode(', ', ['t', ...$reads]).' } = useTranslation();',
+            ],
+        ];
     }
 
     /**

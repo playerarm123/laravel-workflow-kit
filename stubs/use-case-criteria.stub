@@ -4,7 +4,7 @@ namespace {{ namespace }};
 
 use App\Application\Concerns\DateRange;
 use App\Application\Concerns\SortsAList;
-use {{ namespacedSort }};
+use {{ namespacedSort }};{{ criteriaImports }}
 
 /**
  * The list request as the handler settled it: no raw string survives in here, so the
@@ -26,9 +26,7 @@ final class {{ class }}
         public readonly {{ sort }} $sort,
         public readonly string $direction,
         public readonly string $search,
-        // one nullable enum per filter, null meaning "do not filter", e.g.
-        // public readonly ?SampleStatus $status,
-        public readonly DateRange $createdAt,
+{{ criteriaFilters }}        public readonly DateRange $createdAt,
         public readonly int $perPage,
     ) {}
 
@@ -37,14 +35,13 @@ final class {{ class }}
      *
      * `created_from`/`created_to` are the default date range every list toolbar offers.
      *
-     * @return array{search: string, created_from: string|null, created_to: string|null}
+     * @return array{search: string, {{ filterShape }}created_from: string|null, created_to: string|null}
      */
     public function toFilters(): array
     {
         return [
             'search' => $this->search,
-            // 'status' => $this->status?->value,
-            ...$this->createdAt->toFilters(),
+{{ filterEntries }}            ...$this->createdAt->toFilters(),
         ];
     }
 }
