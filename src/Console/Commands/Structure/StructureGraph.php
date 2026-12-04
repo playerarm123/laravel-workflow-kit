@@ -529,7 +529,7 @@ final class StructureGraph
             foreach ($entry['fields'] as $field => $type) {
                 $fields[] = "{$field}: {$type}";
 
-                foreach (preg_split('/[|&]/', ltrim($type, '?')) ?: [] as $part) {
+                foreach (StructureReader::typeParts($type) as $part) {
                     $target = $this->typeTarget($context, $part, $enums, $valueObjects, $aggregates);
 
                     if ($target === null) {
@@ -633,7 +633,7 @@ final class StructureGraph
             foreach ($entry['state'] as $property => $type) {
                 $lines[] = "{$property}: {$type}";
 
-                foreach (preg_split('/[|&]/', ltrim($type, '?')) ?: [] as $part) {
+                foreach (StructureReader::typeParts($type) as $part) {
                     $target = $this->typeTarget($context, $part, $enums, $valueObjects, $aggregates);
 
                     if ($target === null || $target === $id) {
@@ -668,7 +668,7 @@ final class StructureGraph
                 }
 
                 foreach ($definition['params'] as $type) {
-                    foreach (preg_split('/[|&]/', ltrim((string) preg_replace('/^\.\.\./', '', $type), '?')) ?: [] as $part) {
+                    foreach (StructureReader::typeParts($type, variadic: true) as $part) {
                         $target = $this->typeTarget($context, $part, $enums, $valueObjects, $aggregates);
 
                         if ($target === null || $target === $id) {

@@ -397,7 +397,7 @@ final class StructurePlanner
                 $arguments['--repo'] = $repository;
             }
 
-            $steps[] = $this->generator(6, "use case {$context}/{$useCase}", $this->handlerClass($context, $useCase) !== null, null, 'make:use-case', $arguments, ["useCase:{$context}/{$useCase}"]);
+            $steps[] = $this->generator(6, "use case {$context}/{$useCase}", $this->reader->handlerClass($context, $useCase) !== null, null, 'make:use-case', $arguments, ["useCase:{$context}/{$useCase}"]);
 
             if ($entry['query']) {
                 $steps[] = $this->binding(
@@ -451,7 +451,7 @@ final class StructurePlanner
                     7,
                     'exception '.($useCase === null ? $context : "{$context}/{$useCase}")."/{$exception}",
                     class_exists("{$namespace}\\{$exception}"),
-                    $useCase !== null && $this->handlerClass($context, $useCase) === null ? "the use case {$context}/{$useCase} comes first" : null,
+                    $useCase !== null && $this->reader->handlerClass($context, $useCase) === null ? "the use case {$context}/{$useCase} comes first" : null,
                     'make:domain-exception',
                     $arguments,
                     $node,
@@ -1045,7 +1045,7 @@ final class StructurePlanner
         }
 
         return $this->generator(12, "types {$context}/{$new}", $this->swapper()->declaringFile($names['row'], self::TYPES) !== null, match (true) {
-            $this->handlerClass($context, $new) === null => "the use case {$new} comes first",
+            $this->reader->handlerClass($context, $new) === null => "the use case {$new} comes first",
             ! $this->rowHasKeys("{$context}/{$new}") => "fill in the keys of the {$new} Row first",
             default => null,
         }, 'make:list-page', $arguments, ["useCase:{$context}/{$new}"]);
@@ -1063,8 +1063,8 @@ final class StructurePlanner
      */
     private function useCaseSwap(string $context, string $old, string $new, bool $list = false): array
     {
-        $oldHandler = $this->handlerClass($context, $old);
-        $newHandler = $this->handlerClass($context, $new);
+        $oldHandler = $this->reader->handlerClass($context, $old);
+        $newHandler = $this->reader->handlerClass($context, $new);
         $classes = [];
         $names = [];
 
@@ -1208,7 +1208,7 @@ final class StructurePlanner
         $missing = [];
 
         foreach ($fields as $type) {
-            foreach (preg_split('/[|&]/', ltrim($type, '?')) ?: [] as $part) {
+            foreach (StructureReader::typeParts($type) as $part) {
                 if (! in_array($part, StructureReader::BUILTIN_TYPES, true) && $this->reader->vocabularyClass($part, $context, $aggregate) === null) {
                     $missing[] = $part;
                 }
@@ -1228,7 +1228,7 @@ final class StructurePlanner
      */
     private function readsClass(array $manifest, string $returns): bool
     {
-        if (preg_match('/^[A-Z][A-Za-z0-9]*$/', $returns) !== 1) {
+        if (preg_match(StructureFiles::STUDLY, $returns) !== 1) {
             return false;
         }
 
@@ -1262,17 +1262,6 @@ final class StructurePlanner
         return null;
     }
 
-    private function handlerClass(string $context, string $useCase): ?string
-    {
-        foreach (["App\\Application\\{$context}\\UseCases\\{$useCase}\\{$useCase}Handler", "App\\Application\\{$context}\\UseCases\\{$useCase}Handler"] as $class) {
-            if (class_exists($class)) {
-                return $class;
-            }
-        }
-
-        return null;
-    }
-
     /**
      * The handler class of a `Context/UseCase` reference, or null when it does not exist.
      */
@@ -1280,7 +1269,7 @@ final class StructurePlanner
     {
         [$context, $name] = explode('/', $reference) + [1 => ''];
 
-        return $this->handlerClass($context, $name);
+        return $this->reader->handlerClass($context, $name);
     }
 
     /**

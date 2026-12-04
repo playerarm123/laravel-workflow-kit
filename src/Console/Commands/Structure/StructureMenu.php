@@ -24,7 +24,7 @@ final class StructureMenu
     public const string DEFAULT_ABILITY = 'viewAny';
 
     /** The name of a policy's ability: a public method, camelCase. */
-    public const string ABILITY = '/^[a-z][A-Za-z0-9]*$/';
+    public const string ABILITY = StructureFiles::CAMEL;
 
     /** A call's arguments: none of them holds a parenthesis. */
     private const string ITEM = '/->item\(([^()]*)\)/';

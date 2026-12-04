@@ -14,10 +14,6 @@ use Illuminate\Support\Str;
  */
 final class StructureResourceEditor
 {
-    private const string STUDLY = '/^[A-Z][A-Za-z0-9]*$/';
-
-    private const string CAMEL = '/^[a-z][A-Za-z0-9]*$/';
-
     private const string USE_CASE = '#^[A-Z][A-Za-z0-9]*/[A-Z][A-Za-z0-9]*$#';
 
     private const string PAGE = '#^[a-z0-9-]+(/[a-z0-9-]+)+$#';
@@ -40,7 +36,7 @@ final class StructureResourceEditor
     {
         $errors = [];
 
-        if (preg_match(self::STUDLY, $name) !== 1) {
+        if (preg_match(StructureFiles::STUDLY, $name) !== 1) {
             $errors['name'][] = 'A resource is named after its controller, in StudlyCase.';
         } elseif (in_array($name, StructureReader::KIT_RESOURCES, true)) {
             $errors['name'][] = "{$name} is the kit's own page.";
@@ -48,7 +44,7 @@ final class StructureResourceEditor
             $errors['name'][] = "{$name} already has a manifest.";
         }
 
-        if ($model !== null && preg_match(self::STUDLY, $model) !== 1) {
+        if ($model !== null && preg_match(StructureFiles::STUDLY, $model) !== 1) {
             $errors['model'][] = 'A model is named in StudlyCase.';
         }
 
@@ -79,7 +75,7 @@ final class StructureResourceEditor
         $built = $this->builtEntries($resource);
         $errors = [];
 
-        if ($model !== null && preg_match(self::STUDLY, $model) !== 1) {
+        if ($model !== null && preg_match(StructureFiles::STUDLY, $model) !== 1) {
             $errors['model'][] = 'A model is named in StudlyCase.';
         } elseif (in_array('model', $built, true) && $model !== $manifest['model']) {
             $errors['model'][] = 'The code already has this model, so the screen leaves it alone.';
@@ -92,7 +88,7 @@ final class StructureResourceEditor
             sort($policy);
 
             foreach ($policy as $ability) {
-                if (preg_match(self::CAMEL, $ability) !== 1) {
+                if (preg_match(StructureFiles::CAMEL, $ability) !== 1) {
                     $errors['policy'][] = "An ability is camelCase: {$ability} is not.";
                 }
             }
@@ -252,7 +248,7 @@ final class StructureResourceEditor
         }
 
         if ($previous !== null && $previous !== $name) {
-            $errors = $this->merge($errors, $this->dependants($manifest, $section, $previous));
+            $errors = StructureFiles::mergeErrors($errors, $this->dependants($manifest, $section, $previous));
         }
 
         [$value, $pieceErrors] = match ($section) {
@@ -260,7 +256,7 @@ final class StructureResourceEditor
             'actions' => $this->action($name, $entry),
             default => $this->page($manifest, $name, $entry),
         };
-        $errors = $this->merge($errors, $pieceErrors);
+        $errors = StructureFiles::mergeErrors($errors, $pieceErrors);
 
         if ($errors !== []) {
             return $errors;
@@ -348,11 +344,11 @@ final class StructureResourceEditor
         $errors = [];
         $useCases = $this->useCaseList($entry['useCases'] ?? []);
 
-        if (preg_match(self::CAMEL, $name) !== 1) {
+        if (preg_match(StructureFiles::CAMEL, $name) !== 1) {
             $errors['name'][] = 'A method name is camelCase. An invokable controller is an action.';
         }
 
-        $errors = $this->merge($errors, $this->useCaseErrors($useCases));
+        $errors = StructureFiles::mergeErrors($errors, $this->useCaseErrors($useCases));
         $shapes = ['index' => ['command-result'], 'store' => self::TAKES_COMMAND, 'update' => self::TAKES_COMMAND, 'destroy' => ['plain']][$name] ?? null;
 
         if ($shapes !== null && ! isset($errors['useCases'])) {
@@ -383,7 +379,7 @@ final class StructureResourceEditor
         $bulk = ($entry['bulk'] ?? false) === true;
         $useCases = $this->useCaseList($entry['useCases'] ?? []);
 
-        if (preg_match(self::STUDLY, $name) !== 1) {
+        if (preg_match(StructureFiles::STUDLY, $name) !== 1) {
             $errors['name'][] = 'An action is named with a verb in StudlyCase: Cancel, ChangeStatus.';
         }
 
@@ -391,7 +387,7 @@ final class StructureResourceEditor
             $errors['row'][] = 'An action acts on a row, on a selection, or on both.';
         }
 
-        $errors = $this->merge($errors, $this->useCaseErrors($useCases));
+        $errors = StructureFiles::mergeErrors($errors, $this->useCaseErrors($useCases));
 
         if (! isset($errors['useCases'])) {
             $useCase = count($useCases) === 1 ? $this->useCase($useCases[0]) : null;
@@ -443,7 +439,7 @@ final class StructureResourceEditor
         }
 
         if ($kind === 'dialog' && ! isset($errors['name'])) {
-            $errors = $this->merge($errors, $this->dialogErrors($manifest, $name));
+            $errors = StructureFiles::mergeErrors($errors, $this->dialogErrors($manifest, $name));
         }
 
         return [$kind, $errors];
@@ -684,19 +680,5 @@ final class StructureResourceEditor
         $this->files->writeResource($manifest);
 
         return [];
-    }
-
-    /**
-     * @param  array<string, list<string>>  $errors
-     * @param  array<string, list<string>>  $more
-     * @return array<string, list<string>>
-     */
-    private function merge(array $errors, array $more): array
-    {
-        foreach ($more as $field => $messages) {
-            $errors[$field] = [...$errors[$field] ?? [], ...$messages];
-        }
-
-        return $errors;
     }
 }

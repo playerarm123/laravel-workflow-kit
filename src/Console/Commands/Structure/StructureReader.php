@@ -55,6 +55,21 @@ final class StructureReader
     public const array BUILTIN_TYPES = ['string', 'int', 'float', 'bool', 'array', 'iterable', 'object', 'mixed', 'null', 'true', 'false', 'callable', 'self', 'static'];
 
     /**
+     * The names a type is made of, the way the manifest writes it: `?Name`, `A|B` or `A&B`. A
+     * parameter's type may also be variadic (`...Name`).
+     *
+     * @return list<string>
+     */
+    public static function typeParts(string $type, bool $variadic = false): array
+    {
+        if ($variadic) {
+            $type = (string) preg_replace('/^\.\.\./', '', $type);
+        }
+
+        return preg_split('/[|&]/', ltrim($type, '?')) ?: [];
+    }
+
+    /**
      * The kit trait a status uses to declare where each case may go next (states.md).
      */
     public const string TRANSITIONS_TRAIT = 'App\Domain\Shared\Concerns\HasTransitions';
@@ -1364,7 +1379,11 @@ final class StructureReader
         return null;
     }
 
-    private function handlerClass(string $context, string $name): ?string
+    /**
+     * The handler a use case is built as, in its own folder or the older flat layout, or null when
+     * the code does not have it.
+     */
+    public function handlerClass(string $context, string $name): ?string
     {
         foreach (["App\\Application\\{$context}\\UseCases\\{$name}\\{$name}Handler", "App\\Application\\{$context}\\UseCases\\{$name}Handler"] as $class) {
             if (class_exists($class)) {

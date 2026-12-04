@@ -13,10 +13,6 @@ namespace Playerarm123\LaravelWorkflowKit\Console\Commands\Structure;
  */
 final class StructureEditor
 {
-    private const string NAME = '/^[A-Z][A-Za-z0-9]*$/';
-
-    private const string METHOD = '/^[a-z][A-Za-z0-9]*$/';
-
     private const array COMMAND_RETURNS = ['void', 'string', 'int'];
 
     /**
@@ -37,7 +33,7 @@ final class StructureEditor
     public function createContext(string $name): array
     {
         $errors = match (true) {
-            preg_match(self::NAME, $name) !== 1 => ['A context name is StudlyCase.'],
+            preg_match(StructureFiles::STUDLY, $name) !== 1 => ['A context name is StudlyCase.'],
             in_array($name, StructureReader::KIT_CONTEXTS, true) => ["{$name} is one of the kit's own contexts."],
             $this->files->exists($name) => ["{$name} already has a manifest."],
             default => [],
@@ -70,7 +66,7 @@ final class StructureEditor
         $errors = [];
         $built = $this->builtNames($context, $section);
 
-        if (preg_match(self::NAME, $name) !== 1) {
+        if (preg_match(StructureFiles::STUDLY, $name) !== 1) {
             return ['name' => ['A name is StudlyCase.']];
         }
 
@@ -89,7 +85,7 @@ final class StructureEditor
         // A piece's description changes on its own (saveDescription), so its form keeps it.
         $entry['description'] = $previous === null ? null : ($manifest[$section][$previous]['description'] ?? null);
 
-        $errors = $this->merge($errors, $this->shapeErrors($context, $section, $name, $entry));
+        $errors = StructureFiles::mergeErrors($errors, $this->shapeErrors($context, $section, $name, $entry));
 
         if (! isset($errors['name']) && $previous !== null && $previous !== $name && $this->usersOf($context, $section, $previous) !== []) {
             $errors['name'][] = "{$previous} is used by ".implode(', ', $this->usersOf($context, $section, $previous)).', so it keeps its name.';
@@ -163,11 +159,11 @@ final class StructureEditor
             return $refused ?? [];
         }
 
-        if (preg_match(self::METHOD, $name) !== 1) {
+        if (preg_match(StructureFiles::CAMEL, $name) !== 1) {
             return ['name' => ['A method name is camelCase.']];
         }
 
-        $aggregate = (string) $this->holderOf($manifest, $entity);
+        $aggregate = (string) StructureFiles::holderOf($manifest, $entity);
         /** @var array{aggregate: string, state: array<string, string>, behaviours: array<string, mixed>, assertions: array<string, mixed>} $entry */
         $entry = $manifest['entities'][$entity] ?? self::emptyEntity($aggregate);
         $errors = [];
@@ -178,8 +174,8 @@ final class StructureEditor
             $errors['name'][] = "The code already has {$entity}::{$name}. Run `php artisan kit:import --context={$context} --sync` to read it into the manifest.";
         }
 
-        $errors = $this->merge($errors, $this->paramErrors($context, $aggregate, $params));
-        $errors = $this->merge($errors, $this->throwErrors($context, $aggregate, $throws));
+        $errors = StructureFiles::mergeErrors($errors, $this->paramErrors($context, $aggregate, $params));
+        $errors = StructureFiles::mergeErrors($errors, $this->throwErrors($context, $aggregate, $throws));
 
         if ($errors !== []) {
             return $errors;
@@ -240,13 +236,13 @@ final class StructureEditor
             return $refused ?? [];
         }
 
-        $aggregate = (string) $this->holderOf($manifest, $entity);
+        $aggregate = (string) StructureFiles::holderOf($manifest, $entity);
         /** @var array{aggregate: string, state: array<string, string>, behaviours: array<string, mixed>, assertions: array<string, mixed>} $entry */
         $entry = $manifest['entities'][$entity] ?? self::emptyEntity($aggregate);
         $type = trim($type);
         $errors = [];
 
-        if (preg_match(self::METHOD, $name) !== 1) {
+        if (preg_match(StructureFiles::CAMEL, $name) !== 1) {
             $errors['name'][] = 'A property name is camelCase.';
         } elseif ($name === StructureFiles::ENTITY_ID) {
             $errors['name'][] = 'Every entity already holds its id.';
@@ -260,7 +256,7 @@ final class StructureEditor
             $errors['type'][] = 'A property has a type.';
         }
 
-        foreach ($type === '' ? [] : (preg_split('/[|&]/', ltrim($type, '?')) ?: []) as $part) {
+        foreach ($type === '' ? [] : StructureReader::typeParts($type) as $part) {
             if (! $this->isKnownType($context, $aggregate, $part)) {
                 $errors['type'][] = "The type {$part} is no builtin, and no enum, value object or entity a manifest lists.";
             }
@@ -348,7 +344,7 @@ final class StructureEditor
             }
 
             /** @var array{aggregate: string, state: array<string, string>, behaviours: array<string, mixed>, assertions: array<string, mixed>, description?: string|null} $entry */
-            $entry = $manifest['entities'][$name] ?? self::emptyEntity((string) $this->holderOf($manifest, $name));
+            $entry = $manifest['entities'][$name] ?? self::emptyEntity((string) StructureFiles::holderOf($manifest, $name));
             $entry['description'] = $description;
 
             return $this->writeChecked($context, self::withEntity($manifest, $name, $entry));
@@ -426,7 +422,7 @@ final class StructureEditor
 
         if ($entity !== null) {
             /** @var array{aggregate: string, state: array<string, string>, behaviours: array<string, mixed>, assertions: array<string, mixed>} $entry */
-            $entry = $manifest['entities'][$entity] ?? self::emptyEntity((string) $this->holderOf($manifest, $entity));
+            $entry = $manifest['entities'][$entity] ?? self::emptyEntity((string) StructureFiles::holderOf($manifest, $entity));
             $entry['table'] = $table;
 
             return $this->writeChecked($context, self::withEntity($manifest, $entity, $entry));
@@ -508,9 +504,7 @@ final class StructureEditor
      */
     private function tableRefusal(string $context, ?array $manifest, string $version, ?string $entity, ?string $previous, bool $saving): ?array
     {
-        $refused = match (true) {
-            $manifest === null => ['context' => ["{$context} has no manifest the screen can change. Fix it by hand first."]],
-            $version !== $this->files->version($context) => ['version' => ['The manifest changed since this page loaded. Reload it, then make the change again.']],
+        $refused = $this->staleRefusal($context, $manifest, $version) ?? match (true) {
             $context === StructureFiles::SHARED => ['context' => ['The shared kernel has no tables.']],
             default => $entity === null ? null : $this->entityRefusal($context, $manifest, $entity),
         };
@@ -555,7 +549,7 @@ final class StructureEditor
         $children = $manifest['aggregates'][$aggregate]['children'];
 
         $why = match (true) {
-            preg_match(self::NAME, $child) !== 1 || $child === $aggregate => "A child is a StudlyCase name other than the root's: {$child} is not.",
+            preg_match(StructureFiles::STUDLY, $child) !== 1 || $child === $aggregate => "A child is a StudlyCase name other than the root's: {$child} is not.",
             in_array($child, $children, true) => "{$aggregate} already has the child {$child}.",
             in_array($child, $this->builtChildren($context, $aggregate), true) => "The code already has {$child}. Run `php artisan kit:import --context={$context} --sync` to read it into the manifest.",
             default => null,
@@ -741,7 +735,7 @@ final class StructureEditor
     {
         $list = $entry['query'] === true;
         $errors = match (true) {
-            preg_match(self::NAME, $new) !== 1 => ['A name is StudlyCase.'],
+            preg_match(StructureFiles::STUDLY, $new) !== 1 => ['A name is StudlyCase.'],
             $list && (! str_starts_with($new, 'List') || strlen($new) <= 4) => ['A list use case is named List{Name} (list-queries.md).'],
             $list && StructurePlanner::listNames($new)['item'] === StructurePlanner::listNames($old)['item'] => [sprintf(
                 '%s lists %s as %s does, so its Row, Sort and TypeScript types would take the old names. Name what it lists another way.',
@@ -772,7 +766,7 @@ final class StructureEditor
     private function replaceService(string $context, array $manifest, string $section, string $old, array $entry, string $new): array
     {
         $errors = match (true) {
-            preg_match(self::NAME, $new) !== 1 => ['A name is StudlyCase.'],
+            preg_match(StructureFiles::STUDLY, $new) !== 1 => ['A name is StudlyCase.'],
             array_key_exists($new, $manifest[$section]) || in_array($new, $this->builtNames($context, $section), true) => ["{$context} already has {$new}."],
             default => [],
         };
@@ -854,6 +848,22 @@ final class StructureEditor
     }
 
     /**
+     * Why the screen cannot change this manifest: it has no manifest of the right shape, or the
+     * manifest changed since the page loaded.
+     *
+     * @param  array<string, mixed>|null  $manifest
+     * @return array<string, list<string>>|null
+     */
+    private function staleRefusal(string $context, ?array $manifest, string $version): ?array
+    {
+        return match (true) {
+            $manifest === null => ['context' => ["{$context} has no manifest the screen can change. Fix it by hand first."]],
+            $version !== $this->files->version($context) => ['version' => ['The manifest changed since this page loaded. Reload it, then make the change again.']],
+            default => null,
+        };
+    }
+
+    /**
      * Why no change to this manifest can be made at all, or null. An entity's methods change one
      * at a time (`$byMethod`), never as a whole entry.
      *
@@ -862,9 +872,7 @@ final class StructureEditor
      */
     private function refusal(string $context, ?array $manifest, string $version, string $section, bool $byMethod = false): ?array
     {
-        return match (true) {
-            $manifest === null => ['context' => ["{$context} has no manifest the screen can change. Fix it by hand first."]],
-            $version !== $this->files->version($context) => ['version' => ['The manifest changed since this page loaded. Reload it, then make the change again.']],
+        return $this->staleRefusal($context, $manifest, $version) ?? match (true) {
             ! array_key_exists($section, StructureFiles::SECTIONS) => ['section' => ["{$section} is not a section of a manifest."]],
             $section === 'entities' && ! $byMethod => ['section' => ["An entity's methods change one at a time."]],
             default => null,
@@ -922,7 +930,7 @@ final class StructureEditor
     {
         return match (true) {
             $context === StructureFiles::SHARED => ['entity' => ['The shared kernel has no entities.']],
-            $manifest === null || $this->holderOf($manifest, $entity) === null => ['entity' => ["{$context} has no aggregate whose root or child is {$entity}."]],
+            $manifest === null || StructureFiles::holderOf($manifest, $entity) === null => ['entity' => ["{$context} has no aggregate whose root or child is {$entity}."]],
             default => null,
         };
     }
@@ -981,25 +989,6 @@ final class StructureEditor
     }
 
     /**
-     * The aggregate whose root or child the entity is, or null.
-     *
-     * @param  array<string, mixed>  $manifest
-     */
-    private function holderOf(array $manifest, string $entity): ?string
-    {
-        /** @var array<string, array{children: list<string>, repository: bool}> $aggregates */
-        $aggregates = $manifest['aggregates'];
-
-        foreach ($aggregates as $aggregate => $entry) {
-            if ($aggregate === $entity || in_array($entity, $entry['children'], true)) {
-                return $aggregate;
-            }
-        }
-
-        return null;
-    }
-
-    /**
      * The methods of an entity the code already has.
      *
      * @return list<string>
@@ -1024,7 +1013,7 @@ final class StructureEditor
         $last = array_key_last($params);
 
         foreach ($params as $param => $type) {
-            if (preg_match(self::METHOD, (string) $param) !== 1) {
+            if (preg_match(StructureFiles::CAMEL, (string) $param) !== 1) {
                 $errors['params'][] = "A parameter is camelCase: {$param} is not.";
             }
 
@@ -1038,7 +1027,7 @@ final class StructureEditor
                 $errors['params'][] = "Only the last parameter is variadic, so {$param} cannot be.";
             }
 
-            foreach (preg_split('/[|&]/', ltrim((string) preg_replace('/^\.\.\./', '', $type), '?')) ?: [] as $part) {
+            foreach (StructureReader::typeParts($type, variadic: true) as $part) {
                 if (! $this->isKnownType($context, $aggregate, $part)) {
                     $errors['params'][] = "The type {$part} of {$param} is no builtin, and no enum, value object or entity a manifest lists.";
                 }
@@ -1104,7 +1093,7 @@ final class StructureEditor
         $problems = $this->files->problems($context, $manifest);
 
         if ($problems !== []) {
-            return ['name' => array_map(fn (string $problem): string => ucfirst((string) preg_replace('/^[^:]+: /', '', $problem)).'.', $problems)];
+            return ['name' => array_map(self::problemMessage(...), $problems)];
         }
 
         $this->files->write($manifest);
@@ -1174,6 +1163,14 @@ final class StructureEditor
     }
 
     /**
+     * A problem of the manifest's shape as the form shows it: without the place it names first.
+     */
+    private static function problemMessage(string $problem): string
+    {
+        return ucfirst((string) preg_replace('/^[^:]+: /', '', $problem)).'.';
+    }
+
+    /**
      * The manifest's own shape checks, run on this one entry, each put under the field it names.
      *
      * @param  array<string, mixed>  $entry
@@ -1187,7 +1184,7 @@ final class StructureEditor
 
         foreach ($this->files->problems($context, $document) as $problem) {
             $field = preg_match('/"(\w+)"/', $problem, $match) === 1 ? $match[1] : 'name';
-            $errors[$field][] = ucfirst((string) preg_replace('/^[^:]+: /', '', $problem)).'.';
+            $errors[$field][] = self::problemMessage($problem);
         }
 
         return $errors;
@@ -1212,7 +1209,7 @@ final class StructureEditor
             $children = $entry['children'];
 
             foreach ($children as $child) {
-                if (preg_match(self::NAME, $child) !== 1 || $child === $name) {
+                if (preg_match(StructureFiles::STUDLY, $child) !== 1 || $child === $name) {
                     $errors['children'][] = "A child is a StudlyCase name other than the root's: {$child} is not.";
                 }
             }
@@ -1257,13 +1254,13 @@ final class StructureEditor
         }
 
         if ($section === 'useCases') {
-            $errors = $this->merge($errors, $this->useCaseErrors($context, $name, $entry));
+            $errors = StructureFiles::mergeErrors($errors, $this->useCaseErrors($context, $name, $entry));
         }
 
         if ($section === 'applicationServices') {
             /** @var list<string> $repositories */
             $repositories = $entry['repositories'];
-            $errors = $this->merge($errors, $this->repositoryErrors($context, $repositories));
+            $errors = StructureFiles::mergeErrors($errors, $this->repositoryErrors($context, $repositories));
         }
 
         if ($context === StructureFiles::SHARED && ! in_array($section, [...self::VOCABULARY, 'exceptions'], true)) {
@@ -1281,7 +1278,7 @@ final class StructureEditor
         }
 
         if (in_array($section, self::VOCABULARY, true)) {
-            $errors = $this->merge($errors, $this->vocabularyErrors($context, $manifest, $section, $name, $entry));
+            $errors = StructureFiles::mergeErrors($errors, $this->vocabularyErrors($context, $manifest, $section, $name, $entry));
         }
 
         return $errors;
@@ -1309,7 +1306,7 @@ final class StructureEditor
             $cases = $entry['cases'];
 
             foreach (array_keys($cases) as $case) {
-                if (preg_match(self::NAME, (string) $case) !== 1) {
+                if (preg_match(StructureFiles::STUDLY, (string) $case) !== 1) {
                     $errors['cases'][] = "A case is TitleCase: {$case} is not.";
                 }
             }
@@ -1337,11 +1334,11 @@ final class StructureEditor
         $fields = $entry['fields'];
 
         foreach ($fields as $field => $type) {
-            if (preg_match('/^[a-z][A-Za-z0-9]*$/', (string) $field) !== 1) {
+            if (preg_match(StructureFiles::CAMEL, (string) $field) !== 1) {
                 $errors['fields'][] = "A field is camelCase: {$field} is not.";
             }
 
-            foreach (preg_split('/[|&]/', ltrim($type, '?')) ?: [] as $part) {
+            foreach (StructureReader::typeParts($type) as $part) {
                 if (! $this->isKnownType($context, is_string($aggregate) ? $aggregate : null, $part)) {
                     $errors['fields'][] = "The type {$part} of {$field} is no builtin, and no enum, value object or entity a manifest lists.";
                 }
@@ -1493,7 +1490,7 @@ final class StructureEditor
                 $bare = $owner === $context && $entry['aggregate'] === $holder ? [$name] : [];
 
                 foreach ($entry['fields'] as $type) {
-                    if (array_intersect(preg_split('/[|&]/', ltrim($type, '?')) ?: [], [...$names, ...$bare]) !== []) {
+                    if (array_intersect(StructureReader::typeParts($type), [...$names, ...$bare]) !== []) {
                         $users[] = "{$owner}/{$valueObject}";
                     }
                 }
@@ -1529,7 +1526,7 @@ final class StructureEditor
         /** @var list<string> $repositories */
         $repositories = $entry['repositories'];
 
-        return $this->merge($errors, $this->repositoryErrors($context, $repositories));
+        return StructureFiles::mergeErrors($errors, $this->repositoryErrors($context, $repositories));
     }
 
     /**
@@ -1599,19 +1596,5 @@ final class StructureEditor
         }
 
         return $users;
-    }
-
-    /**
-     * @param  array<string, list<string>>  $errors
-     * @param  array<string, list<string>>  $more
-     * @return array<string, list<string>>
-     */
-    private function merge(array $errors, array $more): array
-    {
-        foreach ($more as $field => $messages) {
-            $errors[$field] = [...$errors[$field] ?? [], ...$messages];
-        }
-
-        return $errors;
     }
 }
