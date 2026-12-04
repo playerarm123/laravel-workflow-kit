@@ -753,7 +753,7 @@ JSON)
         it('names a property no CRUD input holds, and a use case or update that does not line up with the state', function () {
             $manifest = samplingCrudManifest();
             $manifest['valueObjects']['CrateSeal'] = ['aggregate' => 'Crate', 'fields' => ['code' => 'string']];
-            $manifest['entities']['Crate']['state'] = [...$manifest['entities']['Crate']['state'], 'tags' => '?array', 'seal' => '?CrateSeal', 'packedOn' => '?Shared/CalendarDate'];
+            $manifest['entities']['Crate']['state'] = [...$manifest['entities']['Crate']['state'], 'tags' => '?array', 'seal' => '?CrateSeal', 'packedOn' => '?Shared/CalendarDate', 'ratio' => '?float'];
             $manifest['entities']['Crate']['behaviours']['update']['params'] = ['name' => 'string', 'weight' => 'int'];
             $manifest['useCases']['CreateCrate']['fields'] = ['name' => 'string', 'grade' => 'Shipping/Crate/CrateGrade', 'price' => 'int'];
             $manifest['useCases']['UpdateCrate'] = ['shape' => 'command', 'returns' => 'void', 'creates' => false, 'query' => false, 'repositories' => ['Crate'], 'fields' => ['name' => 'string']];
@@ -762,6 +762,7 @@ JSON)
             expect(StructureFiles::crudProblems($manifest, 'Crate'))->toBe([
                 'aggregates.Crate.crud: the state tags is a ?array, which the CRUD form has no input for — write it by hand and leave CRUD mode',
                 'aggregates.Crate.crud: the state seal is a ?CrateSeal, which the CRUD form has no input for — write it by hand and leave CRUD mode',
+                'aggregates.Crate.crud: the state ratio is a ?float, which the CRUD form has no input for — write it by hand and leave CRUD mode',
                 'aggregates.Crate.crud: Crate::update sets the state it is given, so its weight is a property of the state, of the same type',
                 'aggregates.Crate.crud: CreateCrate\'s field price is a property of the state, of the same type',
                 'aggregates.Crate.crud: UpdateCrate\'s fields are its id (string) and then Crate::update\'s params, in order',

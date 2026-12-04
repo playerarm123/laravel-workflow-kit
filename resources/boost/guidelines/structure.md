@@ -176,7 +176,7 @@ An aggregate whose entry holds `crud` is built from its design with no code left
 - no property of its state is a status with `transitions` (states.md);
 - every property of its state is asked for on the create form, `Create{Aggregate}`'s `fields`, or is nullable, so it starts as null;
 - its table has no foreign key, since a field fed from another aggregate needs a picker CRUD mode does not build yet;
-- every property of its state is a `string`, `int`, `float`, `bool`, `Shared/Money`, `Shared/Percent`, `Shared/CalendarDate` or an enum of the aggregate, maybe nullable: the types the CRUD form has an input for;
+- every property of its state is a `string`, `int`, `bool`, `Shared/Money`, `Shared/Percent`, `Shared/CalendarDate` or an enum of the aggregate, maybe nullable: the types the CRUD form has an input for. A `float` is not one: it never travels in a Command or a Row (numbers.md);
 - `Create{Aggregate}` takes a Command, creates the root and saves it through its repository, and each of its `fields` is a property of the state of the same type;
 - `Update{Aggregate}`, when designed, takes a Command whose `fields` are the `id` (`string`) and then `update`'s params, in order, and `update` sets only properties of the state, of the same type;
 - `Delete{Aggregate}`, when designed, is a plain use case that deletes through the root's repository.

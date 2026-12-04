@@ -31,7 +31,6 @@ trait WritesCrudCode
         $builtin = match (ltrim($code, '?')) {
             'string' => $variant === 0 ? "'A1'" : "'B2'",
             'int' => $variant === 0 ? '1' : '2',
-            'float' => $variant === 0 ? '1.5' : '2.5',
             'bool' => $variant === 0 ? 'true' : 'false',
             default => null,
         };

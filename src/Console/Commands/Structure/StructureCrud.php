@@ -17,7 +17,7 @@ final class StructureCrud
      * The types a CRUD property may have besides an enum of its own aggregate: those the CRUD form
      * has an input for (#62). Each may be nullable.
      */
-    public const array TYPES = ['string', 'int', 'float', 'bool', 'Shared/Money', 'Shared/Percent', 'Shared/CalendarDate'];
+    public const array TYPES = ['string', 'int', 'bool', 'Shared/Money', 'Shared/Percent', 'Shared/CalendarDate'];
 
     /**
      * The keys an audit entry never carries, compared without case, `_` or `-`. The same list as
