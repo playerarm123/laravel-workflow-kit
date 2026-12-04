@@ -207,6 +207,11 @@ final class StructurePlanner
             if ($entry['repository']) {
                 $model = $manifest['entities'][$aggregate]['table']['model'] ?? null;
                 $arguments = ['name' => $aggregate, '--domain' => "{$context}/{$aggregate}", ...(is_string($model) && $model !== $aggregate ? ['--model' => $model] : [])];
+                $crud = StructureCrud::design($manifest, (string) $aggregate);
+
+                if ($crud !== null && $crud['delete']) {
+                    $arguments['--delete'] = $crud['softDeletes'] ? 'soft' : 'hard';
+                }
                 $steps[] = $this->generator(3, "repository {$context}/{$aggregate}", class_exists("App\\Infra\\Persistence\\Eloquent\\Repositories\\Eloquent{$aggregate}Repository"), $rootReady ? null : "the root {$aggregate}Entity comes first", 'make:eloquent-repository', $arguments, ["aggregate:{$context}/{$aggregate}"]);
             }
         }
@@ -222,7 +227,7 @@ final class StructurePlanner
         }
 
         foreach ($entities as $entity => $entry) {
-            foreach ($this->entitySteps($context, $entity, $entry) as $step) {
+            foreach ($this->entitySteps($context, $entity, $entry, $entity === $entry['aggregate'] ? StructureCrud::design($manifest, $entity) : null) as $step) {
                 if (! isset($planned[$step['key']])) {
                     $planned[$step['key']] = true;
                     $steps[] = $step;
@@ -405,11 +410,17 @@ final class StructurePlanner
                 $arguments['--field'][] = "{$field}:{$type}";
             }
 
+            $crud = $this->crudUseCase($context, (string) $useCase, $manifest);
+
+            if ($crud !== null) {
+                $arguments = [...$arguments, ...$crud['arguments']];
+            }
+
             $steps[] = $this->generator(
                 6,
                 "use case {$context}/{$useCase}",
                 $this->reader->handlerClass($context, $useCase) !== null,
-                $missing === [] ? null : implode(', ', $missing).(count($missing) === 1 ? ' is' : ' are').' not built yet',
+                $missing === [] ? $crud['waiting'] ?? null : implode(', ', $missing).(count($missing) === 1 ? ' is' : ' are').' not built yet',
                 'make:use-case',
                 $arguments,
                 ["useCase:{$context}/{$useCase}"],
@@ -499,10 +510,14 @@ final class StructurePlanner
      * entity, the types of its parameters and every exception it throws. The file is read, not
      * the class, because the class may already be loaded without the method.
      *
+     * The root of a CRUD aggregate (`$crud`, StructureCrud::design()) has its `create()` written
+     * with each property, and its `update` written to set what it is given once that state is built.
+     *
      * @param  array{aggregate: string, state: array<string, string>, behaviours: array<string, array{params: array<string, string>, throws: list<string>}>, assertions: array<string, array{params: array<string, string>, throws: list<string>}>}  $entry
+     * @param  array{create: array<string, string>, update: bool, delete: bool, audited: array<string, string>, softDeletes: bool}|null  $crud
      * @return list<PlannedStep>
      */
-    private function entitySteps(string $context, string $entity, array $entry): array
+    private function entitySteps(string $context, string $entity, array $entry, ?array $crud): array
     {
         $aggregate = $entry['aggregate'];
         $domain = "{$context}/{$aggregate}";
@@ -533,7 +548,7 @@ final class StructurePlanner
                 $built,
                 $waiting,
                 'make:entity-state',
-                ['entity' => $entity, '--domain' => $domain, '--field' => ["{$property}:{$type}"]],
+                ['entity' => $entity, '--domain' => $domain, '--field' => ["{$property}:{$type}"], ...($crud === null ? [] : ['--on-create' => isset($crud['create'][$property]) ? 'param' : 'null'])],
                 $nodes,
             );
         }
@@ -574,6 +589,13 @@ final class StructurePlanner
                 $arguments['--throws'] = $definition['throws'];
             }
 
+            $unbuilt = [];
+
+            if ($crud !== null && $method === 'update') {
+                $arguments['--assigns'] = true;
+                $unbuilt = array_values(array_filter(array_map(strval(...), array_keys($definition['params'])), fn (string $param): bool => preg_match('/\$'.preg_quote($param, '/').'\b/', $promoted) !== 1));
+            }
+
             $steps[] = $this->generator(
                 3,
                 "method {$context}/{$entity}::{$method}",
@@ -581,6 +603,7 @@ final class StructurePlanner
                 match (true) {
                     $code === null => "{$entity}Entity is not built yet",
                     $missing !== [] => implode(', ', $missing).(count($missing) === 1 ? ' is' : ' are').' not built yet',
+                    $unbuilt !== [] => 'the state '.implode(', ', $unbuilt).' it sets comes first',
                     default => null,
                 },
                 'make:entity-method',
@@ -1259,6 +1282,54 @@ final class StructurePlanner
         }
 
         return $this->reader->vocabularyClass(StructureFiles::SHARED.'/'.$returns, StructureFiles::SHARED, null) === null;
+    }
+
+    /**
+     * What make:use-case is given to write a CRUD aggregate's Create, Update or Delete handler
+     * whole (`--crud`, what the audit entry records, what the root's `create()` takes), and why it
+     * waits: until `create()` takes each property it is given, the root holds each one, `update`
+     * is built, or the repository declares `delete()`. Null for any other use case.
+     *
+     * @param  array<string, mixed>  $manifest
+     * @return array{arguments: array<string, mixed>, waiting: string|null}|null
+     */
+    private function crudUseCase(string $context, string $useCase, array $manifest): ?array
+    {
+        $kind = preg_match('/^(Create|Update|Delete)([A-Z][A-Za-z0-9]*)$/', $useCase, $match) === 1 ? strtolower($match[1]) : null;
+        $aggregate = $match[2] ?? '';
+        $crud = $kind === null || ! is_array($manifest['aggregates'][$aggregate] ?? null) ? null : StructureCrud::design($manifest, $aggregate);
+
+        if ($kind === null || $crud === null || ($kind === 'update' && ! $crud['update']) || ($kind === 'delete' && ! $crud['delete'])) {
+            return null;
+        }
+
+        $pairs = fn (array $properties): array => array_map(fn (string $name, string $type): string => "{$name}:{$type}", array_keys($properties), $properties);
+        $folder = $this->rootOf()."/app/Domain/{$context}/{$aggregate}";
+        $root = is_file("{$folder}/{$aggregate}Entity.php") ? StructureFiles::text("{$folder}/{$aggregate}Entity.php") : '';
+        $repository = is_file("{$folder}/{$aggregate}Repository.php") ? StructureFiles::text("{$folder}/{$aggregate}Repository.php") : '';
+        $promoted = preg_match('/function __construct\((.*?)\)\s*\{/s', $root, $constructor) === 1 ? $constructor[1] : '';
+        $create = preg_match('/function create\((.*?)\)\s*:/s', $root, $signature) === 1 ? $signature[1] : '';
+        /** @var array<string, string> $state */
+        $state = $manifest['entities'][$aggregate]['state'];
+        $holds = fn (string $code, string $property): bool => preg_match('/\$'.preg_quote($property, '/').'\b/', $code) === 1;
+        $unbuilt = array_keys(array_filter($state, fn (string $type, string $property): bool => ! $holds($promoted, $property), ARRAY_FILTER_USE_BOTH));
+        $untaken = array_keys(array_filter($crud['create'], fn (string $type, string $property): bool => ! $holds($create, $property), ARRAY_FILTER_USE_BOTH));
+
+        return [
+            'arguments' => [
+                '--crud' => $kind,
+                ...($crud['audited'] === [] ? [] : ['--audit' => $pairs($crud['audited'])]),
+                ...($kind === 'create' || $crud['create'] === [] ? [] : ['--create-field' => $pairs($crud['create'])]),
+            ],
+            'waiting' => match (true) {
+                $root === '' => "{$aggregate}Entity is not built yet",
+                $unbuilt !== [] => 'the state '.implode(', ', $unbuilt).' comes first',
+                $untaken !== [] => "{$aggregate}Entity::create() does not take ".implode(', ', $untaken).' — add each one to it by hand',
+                $kind === 'update' && preg_match('/function\s+update\s*\(/', $root) !== 1 => "{$aggregate}Entity::update comes first",
+                $kind === 'delete' && preg_match('/function\s+delete\s*\(/', $repository) !== 1 => "{$aggregate}Repository does not declare delete() — add it by hand (repositories.md)",
+                default => null,
+            },
+        ];
     }
 
     /**

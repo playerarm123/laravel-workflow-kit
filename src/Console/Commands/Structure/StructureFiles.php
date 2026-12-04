@@ -1073,8 +1073,11 @@ final class StructureFiles
      * aggregate out of CRUD mode: a method other than `update`, one that throws, an assertion, a
      * child, or a status with transitions (states.md). Every property of the root's state is asked
      * for on the create form (`Create{A}`'s `fields`) or starts as null. A foreign key needs a
-     * picker CRUD mode does not build yet. These are design rules over a valid manifest, so the
-     * comparison names them (*check `crud`*) rather than making the whole file unreadable.
+     * picker CRUD mode does not build yet. StructureCrud::problems() adds what the steps that
+     * write the code need: a state type the form has an input for, and Create, Update and Delete
+     * use cases whose shape and fields line up with the root. These are design rules over a valid
+     * manifest, so the comparison names them (*check `crud`*) rather than making the whole file
+     * unreadable.
      *
      * @param  array<array-key, mixed>  $manifest
      * @return list<string>
@@ -1139,7 +1142,7 @@ final class StructureFiles
             $problems[] = sprintf('%s: the foreign key %s needs a picker, which CRUD mode does not build yet — %s', $at, $column, $leave);
         }
 
-        return $problems;
+        return [...$problems, ...StructureCrud::problems($manifest, $aggregate, $root)];
     }
 
     /**

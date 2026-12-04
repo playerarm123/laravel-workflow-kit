@@ -12,6 +12,7 @@ use Override;
 use Playerarm123\LaravelWorkflowKit\Console\Commands\Concerns\ResolvesDomain;
 use Playerarm123\LaravelWorkflowKit\Console\Commands\Concerns\ResolvesManifestTypes;
 use Playerarm123\LaravelWorkflowKit\Console\Commands\Concerns\WritesClassesFromStubs;
+use Playerarm123\LaravelWorkflowKit\Console\Commands\Concerns\WritesCrudHandlers;
 use Playerarm123\LaravelWorkflowKit\Console\Commands\Structure\StructureFiles;
 use Playerarm123\LaravelWorkflowKit\Console\Commands\Structure\StructureReader;
 use Playerarm123\LaravelWorkflowKit\Console\Commands\Structure\StructureTableWriter;
@@ -19,13 +20,14 @@ use Playerarm123\LaravelWorkflowKit\WorkflowKit;
 
 use function Laravel\Prompts\select;
 
-#[Signature('make:use-case {name : The use case name, without the Handler suffix} {--domain= : Domain that owns the use case, e.g. LotteryDefinition} {--repo= : Domain repository injected into the handler} {--c|command : Also create the command class} {--r|result : Also create the result class; needs --command} {--query : Also create the read query port and its Eloquent adapter; implies --command --result} {--plain : Create the handler without a command or a result} {--reads= : Also create the read class a plain handler hands back, at the root of its context, such as UserDetails} {--creates : Inject the IdGenerator; the handler mints the id of the root it creates} {--field=* : A field of the Command as name:Type, in order, typed as the structure manifest writes it; a list\'s filters are strings} {--force : Overwrite the handler if it already exists}')]
+#[Signature('make:use-case {name : The use case name, without the Handler suffix} {--domain= : Domain that owns the use case, e.g. LotteryDefinition} {--repo= : Domain repository injected into the handler} {--c|command : Also create the command class} {--r|result : Also create the result class; needs --command} {--query : Also create the read query port and its Eloquent adapter; implies --command --result} {--plain : Create the handler without a command or a result} {--reads= : Also create the read class a plain handler hands back, at the root of its context, such as UserDetails} {--creates : Inject the IdGenerator; the handler mints the id of the root it creates} {--field=* : A field of the Command as name:Type, in order, typed as the structure manifest writes it; a list\'s filters are strings} {--crud= : For a CRUD aggregate: create, update or delete, to write the whole handler and its test} {--audit=* : With --crud, a property the audit entry records, as name:Type} {--create-field=* : With --crud, a parameter of the root\'s create(), as name:Type, which the test builds a root with} {--force : Overwrite the handler if it already exists}')]
 #[Description('Create a new application use case handler')]
 class MakeUseCaseCommand extends GeneratorCommand implements PromptsForMissingInput
 {
     use ResolvesDomain;
     use ResolvesManifestTypes;
     use WritesClassesFromStubs;
+    use WritesCrudHandlers;
 
     protected $type = 'Use case handler';
 
@@ -45,9 +47,9 @@ class MakeUseCaseCommand extends GeneratorCommand implements PromptsForMissingIn
 
     /**
      * The Command's fields from `--field`, in order: each one's name, the type it is declared with,
-     * and whether that type is an enum.
+     * the classes it names, and whether that type is an enum.
      *
-     * @var list<array{name: string, code: string, enum: bool}>
+     * @var list<array{name: string, code: string, classes: list<string>, enum: bool}>
      */
     protected array $commandFields = [];
 
@@ -95,7 +97,7 @@ class MakeUseCaseCommand extends GeneratorCommand implements PromptsForMissingIn
             return self::FAILURE;
         }
 
-        $fieldProblem = $this->readCommandFields();
+        $fieldProblem = $this->readCommandFields() ?? $this->readCrudOptions();
 
         if ($fieldProblem !== null) {
             $this->components->error($fieldProblem);
@@ -156,7 +158,7 @@ class MakeUseCaseCommand extends GeneratorCommand implements PromptsForMissingIn
         return [
             '{{ useStatements }}' => $this->useStatements(),
             '{{ constructor }}' => $this->constructor(),
-            '{{ invokeParameters }}' => $this->carriesCommand() ? $this->commandName().' $command' : '',
+            '{{ invokeParameters }}' => $this->carriesCommand() ? $this->commandName().' $command' : ($this->crud() === 'delete' ? 'string $id' : ''),
             '{{ returnType }}' => $this->returnType(),
             '{{ handlerBody }}' => $this->handlerBody(),
             '{{ commandImports }}' => $this->commandImportLines(),
@@ -282,6 +284,10 @@ class MakeUseCaseCommand extends GeneratorCommand implements PromptsForMissingIn
             return $this->listHandlerBody();
         }
 
+        if ($this->crud() !== null) {
+            return $this->crudHandlerBody();
+        }
+
         if ($this->writes()) {
             return $this->writingHandlerBody();
         }
@@ -373,6 +379,7 @@ class MakeUseCaseCommand extends GeneratorCommand implements PromptsForMissingIn
             $this->creates() ? $this->namespacedIdGenerator() : null,
             $this->namespacedRepository(),
             $this->namespacedRead(),
+            $this->crud() === 'create' ? $this->namespacedCrudEntity() : null,
             $this->writes() ? $this->rootNamespace().'Application\\Audit\\AuditLog' : null,
             $this->writes() ? 'Illuminate\\Support\\Facades\\DB' : null,
             ...($this->carriesQuery() ? [
@@ -784,7 +791,7 @@ class MakeUseCaseCommand extends GeneratorCommand implements PromptsForMissingIn
                     return "The filter {$name} arrives as a raw string, so its type is string (list-queries.md).";
                 }
 
-                $this->commandFields[] = ['name' => $name, 'code' => 'string', 'enum' => false];
+                $this->commandFields[] = ['name' => $name, 'code' => 'string', 'classes' => [], 'enum' => false];
 
                 continue;
             }
@@ -798,6 +805,7 @@ class MakeUseCaseCommand extends GeneratorCommand implements PromptsForMissingIn
             $this->commandFields[] = [
                 'name' => $name,
                 'code' => $resolved['code'],
+                'classes' => $resolved['classes'],
                 'enum' => count($resolved['classes']) === 1 && enum_exists($resolved['classes'][0]),
             ];
         }
@@ -947,8 +955,13 @@ class MakeUseCaseCommand extends GeneratorCommand implements PromptsForMissingIn
         }
 
         $handler = $this->qualifyClass($this->getNameInput());
+        $crud = $this->crud() === null ? null : $this->crudTest(class_basename($handler));
 
-        $contents = str_replace(
+        if ($this->crud() !== null && $crud === null) {
+            $this->components->warn('A value the test needs has no sample — write the cases of '.class_basename($handler).' by hand.');
+        }
+
+        $contents = $crud ?? str_replace(
             ['{{ namespacedHandler }}', '{{ handler }}', '{{ writeTodos }}'],
             [$handler, class_basename($handler), $this->writes() ? "\n    it('records what it changed in the audit log')->todo();" : ''],
             $this->files->get(WorkflowKit::stubPath('use-case-test.stub')),
